@@ -1,0 +1,140 @@
+prmobo on CSF3 — commands
+=========================
+
+ONE-TIME SETUP (login node)
+---------------------------
+bash scripts/bootstrap_env.sh        # creates conda env "prmobo"
+bash scripts/preflight.sh            # must print all PASS
+
+To install into an existing environment instead of creating a new one, pass
+its name and export PRMOBO_ENV before submitting:
+
+    bash scripts/bootstrap_env.sh myenv
+    export PRMOBO_ENV=myenv
+
+Run preflight before every submission campaign; the jobscripts abort at
+conda activation if the environment is missing or lacks the package.
+
+SMOKE TEST (~15 min end to end)
+-------------------------------
+bash scripts/submit_one_config.sh configs/paper_zdt1.json
+
+CANONICAL EXPERIMENTS — 50 seeds x 50 iterations, full-quality parameters
+-------------------------------------------------------------------------
+Every command submits a 50-task seed array PLUS a dependent merge job.
+
+Everything at once:
+    bash scripts/submit_all.sh all       # 57 configs (~2850 tasks)
+Or in groups:
+    bash scripts/submit_all.sh           # 30 base problems + 2 ablations + two-level
+    bash scripts/submit_all.sh variants  # the 24 robust_mobo experiment_v1 variants
+
+Or one config at a time, e.g.:
+    bash scripts/submit_one_config.sh configs/canonical_toy.json
+    bash scripts/submit_one_config.sh configs/canonical_gmm2.json
+    bash scripts/submit_one_config.sh configs/canonical_gmm2_corr.json
+    bash scripts/submit_one_config.sh configs/canonical_bc.json
+    bash scripts/submit_one_config.sh configs/canonical_bc_hetero.json
+    bash scripts/submit_one_config.sh configs/canonical_disc_brake.json
+    bash scripts/submit_one_config.sh configs/canonical_penicillin.json
+    bash scripts/submit_one_config.sh configs/canonical_dtlz7.json
+    bash scripts/submit_one_config.sh configs/canonical_vehicle_safety.json
+    ... (ls configs/canonical_*.json for the full list of 57)
+
+The canonical design is 50 iterations. Archives produced at a different
+horizon are not comparable; clear them before submitting, keeping the shared
+initial conditions:
+
+    rm -rf output/canonical_*  output/*_s[0-9]*
+
+MONITOR / RECOVER
+-----------------
+squeue --me
+bash scripts/status.sh
+# resubmit specific failed seeds, then re-merge:
+sbatch -a 17,23 -t 2-0 slurm/array_seed_cpu.slurm configs/canonical_toy.json
+python scripts/merge_seeds.py canonical_toy
+
+TROUBLESHOOTING
+---------------
+Seed tasks that exit within seconds with ExitCode 1:0 have died at conda
+activation — the environment named by PRMOBO_ENV (default "prmobo") either
+does not exist or does not have the package installed. Diagnose with:
+
+    bash scripts/preflight.sh
+    squeue --me
+    tail slurm_logs/*.err
+
+Note that output/<config> directories may be present from a previous
+deployment rather than from a submission that is currently running; check
+squeue rather than the filesystem to confirm what is queued.
+
+AFTER ALL MERGES FINISH
+-----------------------
+python make_paper_tables.py            # LaTeX tables -> paper_gen/
+python scripts/analyze_results.py output/canonical_toy    # figures
+
+NOTES
+-----
+- Configs regenerate from the canonical spec: python scripts/regen_configs.py
+- Problems where the alpha-survival dominated region can be empty at short
+  horizons (may show zero robust HV until late iterations, or structurally):
+  osy, welded_beam, bnh, srn, mw7, c2dtlz2, gmm2_mul. Interpret their
+  early-iteration zeros accordingly.
+- Legacy (pre-1.1) config files load with warnings; removed keys are ignored.
+
+V2 FEATURES (q-batch, feasibility-weighted constraints, surrogates)
+-------------------------------------------------------------------
+# Interactive 5-minute smoke of every new axis:
+bash scripts/run_smoke_v2.sh
+
+# Real batched acquisition, q = 4 (sequential greedy):
+sbatch -a 0-49 -t 2-0 slurm/array_seed_cpu.slurm configs/canonical_toy_q4.json
+sbatch -a 0-49 -t 3-0 slurm/array_seed_cpu.slurm configs/canonical_welded_beam_q4.json
+
+# Differentiable soft-masking constrained protocol (aware method set):
+sbatch -a 0-49 -t 3-0 slurm/array_seed_cpu.slurm configs/canonical_bc_soft.json
+sbatch -a 0-49 -t 3-0 slurm/array_seed_cpu.slurm configs/canonical_disc_brake_soft.json
+# ... one *_soft config exists for all nine constrained problems, plus the
+# combined stressors canonical_bc_soft_q4.json / canonical_welded_beam_soft_q4.json.
+
+# Surrogate ablations (ICM multi-task and PCA-LMC):
+sbatch -a 0-49 -t 2-0 slurm/array_seed_cpu.slurm configs/canonical_gmm2_icm.json
+sbatch -a 0-49 -t 2-0 slurm/array_seed_cpu.slurm configs/canonical_gmm2_pca_lmc.json
+
+# Notes:
+# - q = 1 + CONSTRAINT_HANDLING=masking + SURROGATE_TYPE=independent is
+#   byte-identical to v1.2.1: existing archives remain valid, do NOT rerun.
+# - Zeroth-order methods (cma_es, diff_evolution, nsga2) refuse BATCH_SIZE>1
+#   with a clear error; the *_q* configs exclude them by construction.
+# - *_soft configs restrict METHODS to the constraint-aware set
+#   (rep_ehvi family, dir_rep_ei, qnehvi_nominal, qnparego_nominal, random)
+#   and set BASELINE_METHOD=qnehvi_nominal for the paired tests.
+
+SUBMODULAR-BOUND VALIDATION (v2.1.0)
+------------------------------------
+# Validates the non-asymptotic lower bound of the paper (online supplement
+# "Validation of the submodular lower bound"): BV-1 structural checks,
+# BV-2 gain-envelope calibration, BV-3 floors along greedy runs.
+# Writes output/bound_validation/bound_validation_<problem>.json + figure.
+
+# NumPy backend (no torch, minutes on 2 cores) -- the shipped paper demo:
+sbatch slurm/bound_validation_cpu.slurm                # toy, 8 seeds, T=40
+sbatch slurm/bound_validation_cpu.slurm gmm2           # 2-objective GMM
+BV_SEEDS=6 BV_ITERS=30 sbatch --export=ALL slurm/bound_validation_cpu.slurm gmm3
+
+# prmobo backend (exact benchmark problems/perturbations; needs full env):
+sbatch slurm/bound_validation_cpu.slurm toy prmobo configs/canonical_toy.json
+
+# Interactive equivalent of the first line:
+python scripts/run_bound_validation.py --backend numpy --problem toy \
+    --iterations 40 --seeds 8 --k-eval 128 --ground-set 101
+
+# Unit tests for the theory module (fast, CPU):
+python -m pytest tests/test_theory_bound.py -q
+
+# Notes:
+# - The validation is independent of the benchmark archives: it never touches
+#   output/<cfg>_s* directories and may run alongside the seed arrays.
+# - Expected on toy: 0 submodularity violations, curvature c = 1.0000 on the
+#   dense grid, measured floors hold at every (seed, t).

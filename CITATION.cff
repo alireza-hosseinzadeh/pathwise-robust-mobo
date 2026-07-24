@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the accompanying article."
+title: "prmobo: Path-wise Robust Multi-Objective Bayesian Optimization"
+version: 2.2.1
+type: software
+authors:
+  - family-names: "Hosseinzadeh"
+    given-names: "Alireza"
+    affiliation: "Cathie Marsh Institute, The University of Manchester"
+  - family-names: "Allmendinger"
+    given-names: "Richard"
+    affiliation: "Alliance Manchester Business School, The University of Manchester"
+  - family-names: "Alvarez Lopez"
+    given-names: "Mauricio"
+    affiliation: "Department of Computer Science, The University of Manchester"
+preferred-citation:
+  type: article
+  title: "Path-wise Robust Multi-Objective Bayesian Optimization under Input Noise: Survival-Contour Representatives and Path-Averaged Hypervolume"
+  journal: "European Journal of Operational Research (under review)"
+  year: 2026

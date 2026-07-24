@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prmobo"
+version = "2.2.1"
+description = "Path-wise robust multi-objective Bayesian optimization under input noise: survival-contour representatives and path-averaged hypervolume"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "Alireza Hosseinzadeh", email = "alireza.hosseinzadeh@manchester.ac.uk" },
+]
+dependencies = [
+  "torch>=2.0",
+  "botorch>=0.12",
+  "gpytorch>=1.11",
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+plots = ["matplotlib>=3.7"]
+dev = ["pytest>=7.0", "matplotlib>=3.7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
