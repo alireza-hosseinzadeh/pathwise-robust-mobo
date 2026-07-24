@@ -1,0 +1,1340 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,array,longtable}
+\usepackage{enumitem}
+\usepackage[ruled,linesnumbered,vlined]{algorithm2e}
+\SetKwProg{Fn}{function}{:}{end}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,fit,calc}
+\usepackage[activate={true,nocompatibility},final,tracking=false,kerning=false,spacing=false,factor=1100,stretch=0,shrink=0]{microtype}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{245,246,248}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{codebg},
+  frame=single,rulecolor=\color{black!15},breaklines=true,
+  columns=fullflexible,keepspaces=true}
+
+% ---------------------------------------------------------------------------
+% Flowchart styles
+% ---------------------------------------------------------------------------
+\tikzset{
+  fnode/.style={rectangle,rounded corners=2pt,draw=black!70,fill=blue!6,
+    align=center,minimum height=6.2mm,inner sep=2.4pt,font=\footnotesize},
+  fio/.style={trapezium,trapezium left angle=70,trapezium right angle=110,
+    draw=black!70,fill=green!8,align=center,minimum height=6mm,
+    inner sep=2pt,font=\footnotesize},
+  fdec/.style={diamond,aspect=2.3,draw=black!70,fill=orange!12,
+    align=center,inner sep=1pt,font=\footnotesize},
+  fterm/.style={rectangle,rounded corners=3mm,draw=black!70,fill=black!6,
+    align=center,minimum height=6mm,inner sep=3pt,font=\footnotesize},
+  fcache/.style={rectangle,draw=black!70,fill=violet!8,align=center,
+    minimum height=6mm,inner sep=2.4pt,font=\footnotesize},
+  farr/.style={-{Stealth[length=2.2mm]},thick,black!75},
+  flab/.style={font=\scriptsize,black!70,midway,fill=white,inner sep=1pt},
+}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\file}[1]{\texttt{\small #1}}
+\newcommand{\EHVR}{\mathrm{EHVR}}
+\newcommand{\HV}{\mathrm{HV}}
+\newcommand{\HVI}{\mathrm{HVI}}
+\newcommand{\ND}{\mathrm{ND}}
+\newcommand{\ie}{i.e.\ }
+\newcommand{\eg}{e.g.\ }
+
+\title{\textbf{prmobo}: Code Guide\\[2mm]
+\large Path-wise Robust Multi-Objective Bayesian Optimization under Input
+Noise --- Implementation Companion (v1.0.0)}
+\author{Companion documentation to the EJOR manuscript}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+This guide documents every module of the \code{prmobo} package: the
+mathematical objects it implements, the logic of each component, pseudocode
+for every algorithm, and flowcharts for all thirteen optimisation methods
+and the benchmarking machinery. It is written so that a reader can (i)
+verify that the code computes exactly what the paper claims, (ii) reproduce
+every experiment, and (iii) extend the framework with new methods, problems,
+or ablations without touching existing code paths.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ===========================================================================
+\section{Overview and repository map}
+% ===========================================================================
+
+The package implements the paper's pipeline: for each evaluated design the
+outcome cloud under input perturbations is reduced to a discrete
+\emph{representative measure} $\Pi_x=\sum_{\ell}\pi_{x,\ell}\,
+\delta_{z_{x,\ell}}$ supported on (or near) the $\alpha$-survival contour of
+the realisable outcome law; a collection of designs is scored by the
+\emph{path-averaged robust hypervolume}
+\begin{equation}
+\EHVR(\mathcal{X})
+ \;=\; \mathbb{E}_{\ell_1,\dots,\ell_n}\!\left[
+   \HV\!\big(\ND\{z_{1,\ell_1},\dots,z_{n,\ell_n}\};\,r\big)\right],
+ \qquad \mathbb{P}(\ell_1,\dots,\ell_n)=\textstyle\prod_i \pi_{i,\ell_i},
+\label{eq:ehvr}
+\end{equation}
+and the Rep-EHVI acquisition maximises the candidate's expected path-wise
+hypervolume contribution under the GP posterior. Table~\ref{tab:map} maps
+the packages to the paper's contributions.
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Package & Contents & Paper \\
+\midrule
+\file{prmobo/config.py} & one dataclass; JSON/CLI loading; per-method overrides & \S implementation \\
+\file{prmobo/problems.py} & problem contexts, perturbation sets, initial data & \S experiments \\
+\file{prmobo/contours/} & survival machinery, contour solver, \textbf{IFT}, RADR, & C1, C3 \\
+& SparseRADR, support-intersection, \textbf{SMC (Alg.\,2)} & \\
+\file{prmobo/hv/} & general HV, cached path decompositions, \textbf{EHVR} & C2 \\
+\file{prmobo/theory/} & \textbf{submodular bound} (v2.1.0): exact EHVR set function, & \S submodular \\
+& curvature, info-gain constants, numpy GP backend, validation & bound \\
+\file{prmobo/models.py} & GP surrogates (independent / ICM / PCA-LMC) & \S implementation \\
+\file{prmobo/acquisitions/} & Rep-EHVI, SI variant, directional EI, baselines, & C3, \S baselines \\
+& zeroth-order (CMA-ES, DE, NSGA-II), \textbf{registry} & \\
+\file{prmobo/benchmark/} & loop, evaluation (+cache), shared initial conditions, & \S protocol \\
+& reporting, \textbf{bias--variance decomposition} & \\
+\file{scripts/} & benchmark runner, 13 per-method runners, IC generator, & --- \\
+& \file{analyze\_results.py}, \file{check\_gradients.py} & \\
+\bottomrule
+\end{tabular}
+\caption{Repository map. Bold items are the components most closely tied to
+the paper's formal claims.}
+\label{tab:map}
+\end{table}
+
+\paragraph{Conventions.} All objectives are \emph{maximised}. Designs live
+in normalised coordinates $[0,1]^d$. Outcome clouds are tensors of shape
+$\dots\times N\times M$ ($N$ perturbation samples, $M$ objectives); leading
+batch dimensions (posterior samples, optimisation batch, designs) broadcast
+through every contour and hypervolume operation. All randomness flows
+through explicit \code{torch.Generator}s (\S\ref{sec:seeding}); the global
+RNG is never consumed inside an acquisition forward pass.
+
+% ===========================================================================
+\section{Configuration and the method registry}
+% ===========================================================================
+
+\file{config.py} defines a single \code{Config} dataclass. Values are
+overridden, in order, by (1) a JSON file, (2) \code{--set KEY=VALUE} CLI
+pairs, (3) \code{--quick} test reductions. Two mechanisms make experiments
+declarative:
+
+\begin{description}[leftmargin=1.6em]
+\item[\code{METHOD\_OVERRIDES}] a mapping
+  \code{\{variant\_name: \{BASE\_METHOD: ..., KEY: VALUE, ...\}\}}. A
+  variant is an \emph{ablation defined purely in configuration}: it resolves
+  to a registered base method with a modified config copy
+  (\code{Config.with\_overrides} never mutates the benchmark config).
+\item[\code{MethodSpec} registry] every method is declared once in
+  \file{acquisitions/registry.py} with its surrogate requirement
+  (\code{perturbed}/\code{plain}/\code{none}), an acquisition
+  \code{factory} (model-based methods) \emph{or} an
+  \code{ask\_tell\_factory} (persistent derivative-free optimisers), and
+  default overrides.
+\end{description}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=4mm and 7mm]
+\node[fio] (name) {method name from \code{cfg.METHODS}};
+\node[fdec,below=of name] (ovr) {in \code{METHOD\_OVERRIDES}?};
+\node[fnode,right=14mm of ovr] (base) {pop \code{BASE\_METHOD};\\
+  collect user overrides};
+\node[fnode,below=of ovr] (look) {look up \code{MethodSpec} in registry};
+\node[fnode,below=of look] (dflt) {apply spec default overrides\\
+  (\code{with\_overrides} $\to$ copy)};
+\node[fnode,below=of dflt] (user) {apply user overrides on top};
+\node[fterm,below=of user] (out) {\code{(spec, method\_cfg)}};
+\draw[farr] (name)--(ovr);
+\draw[farr] (ovr)--node[flab]{yes}(base);
+\draw[farr] (base)|-(look);
+\draw[farr] (ovr)--node[flab]{no}(look);
+\draw[farr] (look)--(dflt);
+\draw[farr] (dflt)--(user);
+\draw[farr] (user)--(out);
+\end{tikzpicture}
+\caption{\code{resolve\_method}: registry resolution with
+configuration-defined ablations. The benchmark-level config is never
+mutated; the evaluation layer deliberately receives the benchmark config,
+not \code{method\_cfg} (\S\ref{sec:loop}).}
+\label{fig:registry}
+\end{figure}
+
+% ===========================================================================
+\section{Problem layer (\file{problems.py})}
+% ===========================================================================
+
+\code{ProblemContext} wraps a BoTorch test problem and centralises: the
+outcome dimension $M$, the survival level $\alpha$, the reference point $r$,
+tensor kwargs, and---critically---\emph{seeded perturbation caches}. Both
+the model's \code{InputPerturbation} set and the evaluation layer's exact
+perturbations are drawn from per-purpose generators keyed by explicit
+seeds, so no call ever touches the global RNG.
+\code{exact\_noisy\_outcomes(x, n\_noise, seed)} returns the ground-truth
+cloud $\{g_x(\xi_j)\}_{j\le n}$ used by the evaluation layer and the SMC
+sampler; \code{generate\_initial\_data(seed)} produces the Sobol initial
+design used by the shared initial-conditions archive
+(\S\ref{sec:initconds}).
+
+% ===========================================================================
+\section{Survival machinery (\file{contours/survival.py})}
+\label{sec:survival}
+% ===========================================================================
+
+Clouds are min--max normalised per batch,
+$\tilde Y = (Y - y_{\min}) / (y_{\max}-y_{\min})$, and all smooth statistics
+are computed in normalised space. For a query point $z$ and cloud
+$\{\tilde y_b\}_{b=1}^{N}$:
+\begin{align}
+\widehat S_\tau(z) &= \frac1N \sum_{b=1}^{N}
+  \prod_{m=1}^{M} \sigma\!\Big(\frac{\tilde y_{b,m}-z_m}{\tau}\Big)
+  &&\text{(smooth survival; } \sigma =\text{logistic)},
+\label{eq:smoothsurv}\\
+\widehat\rho_h(z) &= \frac1N \sum_{b=1}^{N}
+  \exp\!\Big(-\tfrac{\lVert z-\tilde y_b\rVert^2}{2h^2}\Big)
+  &&\text{(local support / KDE score)}.
+\label{eq:support}
+\end{align}
+Both share one pairwise-difference tensor per call
+(\code{pairwise\_diff}), halving the dominant cost when a routine needs
+survival \emph{and} support. As $\tau\to0$,
+$\widehat S_\tau \to \widehat S(z)=\frac1N\#\{b: \tilde y_b \ge z\}$, the
+empirical joint survival whose $\alpha$-level set is the empirical MVaR
+boundary.
+
+% ===========================================================================
+\section{Contour representatives with implicit gradients}
+\label{sec:solver}
+% ===========================================================================
+
+\subsection{The representative program (\file{contours/solver.py})}
+
+For direction $w_\ell$ on the simplex, representative $\ell$ solves the
+penalised directional program in a logit-parameterised box,
+$z(v)=\operatorname{sigmoid}(v)$ (padded normalised outcome box):
+\begin{equation}
+v_\ell^\star \in \arg\max_{v}\;
+ \underbrace{u_{w_\ell}\!\big(z(v)\big)}_{\text{smooth Chebyshev utility}}
+ \;-\;\lambda_c\big(\widehat S_\tau(z(v))-\alpha\big)^2
+ \;+\;\lambda_s\log \widehat\rho_h\big(z(v)\big)
+ \;-\;\lambda_d\,\mathrm{crowd}\big(z(v);z_{<\ell}\big),
+\label{eq:program}
+\end{equation}
+with $u_w(z)=-\tau_u\log\sum_m e^{-w_m z_m/\tau_u}$ the soft-min
+scalarisation. Weights $\pi_\ell\propto \widehat\rho_h(z_\ell)^{\gamma}$
+(support-aware, optionally mixed with uniform) are normalised over $\ell$.
+The forward pass \emph{always} runs plain gradient ascent to stationarity
+under \code{torch.no\_grad()} with an adaptive tolerance
+(\code{solve\_ascent\_to\_stationarity}); what differs between gradient
+modes is only how $\partial z_\ell^\star/\partial Y$ is attached.
+
+\subsection{Why the original gradients were biased}
+
+The original implementation initialised $v$ at a \emph{detached} quantile of
+the cloud and unrolled $K{=}18$ ascent steps. Because
+$\partial v_0/\partial Y = 0$ by construction, autograd only sees the
+sensitivity accumulated \emph{during} the $K$ steps; when the iterate barely
+moves from its (already good) detached init, most of the true sensitivity
+$\partial z^\star/\partial Y$ is invisible, producing large relative errors
+and sign flips against finite differences. The bias vanishes only near full
+unrolled convergence ($\sim$300 steps), which is far too expensive inside an
+acquisition. The cure is to differentiate the \emph{optimality condition}
+rather than the optimisation trajectory.
+
+\subsection{Implicit-function-theorem gradients (\file{contours/implicit.py})}
+
+Let $g(v,\theta)=\nabla_v F(v,\theta)$ be the inner gradient of program
+\eqref{eq:program} with outer parameters $\theta$ (the cloud $Y$, the
+directions, previously selected representatives). At a stationary point
+$g(v^\star,\theta)=0$, the implicit function theorem gives
+\begin{equation}
+\frac{\partial v^\star}{\partial\theta}
+ = -\,H^{-1}\,\frac{\partial g}{\partial\theta},
+ \qquad H=\nabla^2_v F(v^\star,\theta),
+\label{eq:ift}
+\end{equation}
+so a vector--Jacobian product with outer cotangent $w$ requires one linear
+solve $u = (-H+\lambda I)^{-1} w$ (Tikhonov damping $\lambda$ for
+robustness) followed by one VJP
+$\bar\theta = -(\partial g/\partial\theta)^\top u$. Three modes are exposed
+(config \code{GRAD\_MODE}):
+
+\begin{description}[leftmargin=1.6em]
+\item[\code{cg} (default).] A custom \code{autograd.Function} whose backward
+  solves the damped system by \emph{conjugate gradients on
+  Hessian--vector products} (never materialising $H$), then returns the
+  parameter VJP. Exact up to CG tolerance; robust at ill-conditioned
+  stationary points thanks to the damping.
+\item[\code{neumann}.] $K$ differentiable fixed-point steps re-attached
+  \emph{at the converged solution}; the accumulated Jacobian is the
+  truncated Neumann series
+  $\sum_{k<K}(I+\eta H)^k \approx -(\,\eta^{-1}H^{-1}\!\cdot\eta\,)$
+  (Shaban et al., 2019). A straight-through correction pins the forward
+  value exactly to $v^\star$. Cheap, but degrades when $I+\eta H$ has
+  spectral radius near 1 (near-singular $H$).
+\item[\code{unroll}.] The legacy estimator (differentiate through $K$ steps
+  from the detached init), kept as the ablation that quantifies the original
+  bias.
+\end{description}
+
+\noindent
+Finite-difference verification (\file{scripts/check\_gradients.py};
+also \file{tests/test\_gradients.py}) on a representative cloud:
+\begin{center}\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+mode & cosine$(\nabla_{\mathrm{AD}},\nabla_{\mathrm{FD}})$ & rel.\ error & sign agreement\\
+\midrule
+\code{cg} & $\approx 1.000$ & $\le$ few \% & 1.00\\
+\code{neumann} ($K{=}20$) & $\ge 0.99$ & $\lesssim 10\%$ & 1.00\\
+\code{unroll} ($K{=}18$, legacy) & $\approx 0.63$ & $> 100\%$ & sign flips possible\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{Contour representative with IFT gradient (one direction $\ell$)}
+\KwIn{cloud $Y$ (params $\theta$), direction $w_\ell$, previous reps
+  $z_{<\ell}$, mode}
+$v_0 \leftarrow \operatorname{logit}(\text{quantile init})$ \tcp*{value
+only; no gradient needed through init}
+\textbf{under} \code{no\_grad}: $v^\star \leftarrow$ ascent on
+$F(\cdot,\theta)$ until $\lVert\nabla_v F\rVert\le\varepsilon$ or max
+steps\;
+\uIf{mode $=$ \code{cg}}{
+  attach custom backward: given cotangent $w$, CG-solve
+  $(-H+\lambda I)u=w$ via HVPs; return
+  $\bar\theta=-(\partial g/\partial\theta)^{\!\top}u$\;
+}\uElseIf{mode $=$ \code{neumann}}{
+  take $K$ differentiable ascent steps from $v^\star$ (graph on);
+  return $v^\star.\mathrm{detach}() + (v_K - v_K.\mathrm{detach}())$\;
+}\Else{
+  (\code{unroll}) differentiate through $K$ steps from the detached init\;
+}
+$z_\ell \leftarrow \operatorname{sigmoid}(v)$; de-normalise; compute
+$\pi_\ell\propto\widehat\rho_h(z_\ell)^\gamma$\;
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.6mm and 6mm]
+\node[fio] (in) {cloud $Y$, direction $w_\ell$};
+\node[fnode,below=of in] (fwd) {\code{no\_grad} ascent to
+  stationarity $v^\star$\\ (adaptive tol, max steps)};
+\node[fdec,below=of fwd] (mode) {\code{GRAD\_MODE}?};
+\node[fnode,below left=5mm and 2mm of mode] (cg)
+  {\textbf{cg}: custom backward\\ CG on HVPs solves\\
+   $(-H{+}\lambda I)u{=}w$; VJP};
+\node[fnode,below=9mm of mode] (ne)
+  {\textbf{neumann}: $K$ reattached\\ steps from $v^\star$;\\
+   straight-through value};
+\node[fnode,below right=5mm and 2mm of mode] (un)
+  {\textbf{unroll}: $K$ steps\\ from detached init\\ (legacy, biased)};
+\node[fterm,below=21mm of mode] (out)
+  {$z_\ell=\sigma(v)$, weight $\pi_\ell$};
+\draw[farr] (in)--(fwd); \draw[farr] (fwd)--(mode);
+\draw[farr] (mode)--node[flab]{cg}(cg);
+\draw[farr] (mode)--node[flab]{neumann}(ne);
+\draw[farr] (mode)--node[flab]{unroll}(un);
+\draw[farr] (cg)|-(out); \draw[farr] (ne)--(out); \draw[farr] (un)|-(out);
+\end{tikzpicture}
+\caption{\code{solve\_and\_differentiate}: one forward solver, three
+gradient attachments. The forward value is identical across modes.}
+\label{fig:ift}
+\end{figure}
+
+% ===========================================================================
+\section{RADR direction learning (\file{contours/radr.py})}
+\label{sec:radr}
+% ===========================================================================
+
+RADR learns the $L$ simplex directions themselves by a Rayleigh--simplex
+constrained program: each stage $\ell$ maximises, over
+$w\in\Delta^{M-1}_{\epsilon}$ (inverse-softmax parameterisation with
+simplex floor $\epsilon$), the contour utility of the representative that
+direction induces, plus an orthogonality/novelty reward against previous
+directions and an entropy regulariser. Each stage's inner maximisation uses
+the \emph{same} IFT machinery of \S\ref{sec:solver} (per-stage
+\code{solve\_and\_differentiate}), so learned directions are differentiable
+in the cloud as well. Residual novelty: stage $\ell$ scores candidate
+points by their distance to the span of $z_{<\ell}$, steering directions
+toward unexplained contour regions.
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{RADR: risk-adaptive direction learning}
+\For{$\ell=1,\dots,L$}{
+  init $a_\ell \leftarrow \operatorname{inverse\_simplex}(w^{(0)}_\ell)$\;
+  ascend $a_\ell$ on
+  $\;u_{w(a_\ell)}(z^\star(w(a_\ell)))
+    +\beta_{\perp}\mathrm{novelty}(w(a_\ell);w_{<\ell})
+    +\beta_H\,H\!\left[w(a_\ell)\right]$
+  \tcp*{inner solves mode-dispatched (\S\ref{sec:solver})}
+  $w_\ell \leftarrow \operatorname{softmax}(a_\ell)$;\quad record
+  $z_\ell = z^\star(w_\ell)$\;
+}
+\Return{$W=(w_1,\dots,w_L)$}
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.6mm and 6mm]
+\node[fio] (in) {cloud $Y$};
+\node[fnode,below=of in] (init) {$\ell\leftarrow1$; init $a_\ell$ on simplex};
+\node[fnode,below=of init] (inner) {inner solve: representative
+  $z^\star(w(a_\ell))$\\ via \S\ref{sec:solver} (IFT gradients)};
+\node[fnode,below=of inner] (asc) {ascent step on $a_\ell$:\\ utility $+$
+  novelty vs $w_{<\ell}$ $+$ entropy};
+\node[fdec,below=of asc] (conv) {stage converged?};
+\node[fdec,right=13mm of conv] (more) {$\ell<L$?};
+\node[fterm,below=of conv] (out) {$W = (w_1,\dots,w_L)$};
+\draw[farr] (in)--(init); \draw[farr] (init)--(inner);
+\draw[farr] (inner)--(asc);
+\draw[farr] (asc)--(conv);
+\draw[farr] (conv.west) to[out=180,in=180] node[flab]{no} (inner.west);
+\draw[farr] (conv)--node[flab]{yes}(more);
+\draw[farr] (more.north) |- node[flab,pos=.25]{yes: $\ell{+}{+}$} (init.east);
+\draw[farr] (more.south) |- node[flab,pos=.25]{no} (out.east);
+\end{tikzpicture}
+\caption{RADR staged direction learning; every stage is differentiable via
+the same implicit machinery as the representatives.}
+\label{fig:radr}
+\end{figure}
+
+% ===========================================================================
+\section{SparseRADR compression (\file{contours/sparse.py})}
+% ===========================================================================
+
+SparseRADR adapts the cardinality of the measure: sequential novelty scores
+$s_\ell$ (minimum distance of $z_\ell$ to already-accepted representatives,
+computed functionally---the original in-place \code{fill\_} autograd bug is
+fixed) feed a straight-through gate
+$g_\ell = \mathbf 1[s_\ell > \kappa] + \sigma_\beta(s_\ell-\kappa)
+ - \sigma_\beta(s_\ell-\kappa).\mathrm{detach}()$,
+so weights $\pi_\ell \leftarrow g_\ell\pi_\ell / \sum_k g_k\pi_k$ carry hard
+zeros forward and smooth sensitivities backward. The differentiable
+\emph{soft effective count} $\tilde L = \sum_\ell \sigma_\beta(s_\ell-\kappa)$
+supports the optional complexity penalty in the acquisition;
+\code{prune\_representative\_measure} physically drops gated-out atoms in
+the (non-differentiable) evaluation layer.
+
+% ===========================================================================
+\section{Support-intersection representatives
+  (\file{contours/support\_intersection.py}, Method A)}
+\label{sec:si}
+% ===========================================================================
+
+\subsection{Hausdorff-dimension motivation}
+The paper's support-dimension theorem states that the realised outcome law
+of a design under an $r$-dimensional input perturbation is supported on a
+set of Hausdorff dimension at most $r$ (the image of the perturbation
+support under a Lipschitz map). The $\alpha$-survival contour is an
+$(M{-}1)$-dimensional surface, so their intersection is generically a set of
+dimension at most $r-1$; for the canonical low-dimensional noise case
+$r=1$ it is a \emph{finite set of realisable points}. Consequently there is
+no need to optimise representatives over the $M$-dimensional ambient box:
+it suffices to \emph{select} the few cloud points sitting on the contour.
+
+\subsection{Construction}
+For each direction $w_\ell$ the representative is a differentiable
+soft-argmax over the cloud points themselves,
+\begin{equation}
+z_\ell=\sum_{b=1}^{N}\operatorname{softmax}\!\big(\Phi_\ell/\tau_{\mathrm{SI}}\big)_b\,
+ \tilde y_b,\qquad
+\Phi_\ell(b)= -\,\omega_c\frac{(\widehat S_\tau(\tilde y_b)-\alpha)^2}{\tau^2}
+ +\omega_a u_{w_\ell}(\tilde y_b)
+ +\omega_s\log\widehat\rho_h(\tilde y_b)
+ -\omega_d\!\!\sum_{k<\ell}\!e^{-\frac{\lVert \tilde y_b-z_k\rVert^2}{2\sigma_d^2}},
+\label{eq:si}
+\end{equation}
+followed by the same SparseRADR gate as the solver-based measure. Weights
+aggregate the support mass the soft selection carries,
+$\pi_\ell\propto\big(\sum_b \mathrm{soft}_b\,\widehat\rho_h(\tilde y_b)\big)^\gamma$.
+Properties: (i) supported on realisable outcomes exactly as
+$\tau_{\mathrm{SI}}\!\to\!0$; (ii) differentiable in the cloud with
+\emph{no inner solve and no implicit differentiation} --- one softmax pass
+per direction, $O(LNM)$; (iii) directions can still be RADR-learned or
+fixed. Exposed as method \code{rep\_ehvi\_si}
+(\file{acquisitions/support\_intersection.py} injects the builder into the
+Rep-EHVI class of \S\ref{sec:repehvi}; everything downstream---caching,
+path averaging, scoring---is inherited unchanged).
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{Support-intersection representative measure}
+compute once per cloud: $\widehat S_\tau(\tilde y_b)$,
+ $\widehat\rho_h(\tilde y_b)$ for all $b$ (shared pairwise pass)\;
+\For{$\ell=1,\dots,L$}{
+  $\Phi_\ell(b) \leftarrow$ contour $+$ support $+$ alignment with
+  $w_\ell$ $-$ crowding vs $z_{<\ell}$ \tcp*{eq.~\eqref{eq:si}}
+  $\mathrm{soft}\leftarrow\operatorname{softmax}(\Phi_\ell/\tau_{\mathrm{SI}})$;\quad
+  $z_\ell\leftarrow\sum_b \mathrm{soft}_b\,\tilde y_b$\;
+  $\pi_\ell^{\text{raw}}\leftarrow\sum_b \mathrm{soft}_b\,\widehat\rho_h(\tilde y_b)$\;
+}
+normalise $\pi\propto(\pi^{\text{raw}})^\gamma$; de-normalise $z$;
+apply SparseRADR gate\;
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.4mm and 6mm]
+\node[fio] (in) {cloud $Y$, directions $W$};
+\node[fnode,below=of in] (pre) {one pairwise pass:\\
+  $\widehat S_\tau(\tilde y_b),\ \widehat\rho_h(\tilde y_b)\ \forall b$};
+\node[fnode,below=of pre] (log) {stage $\ell$: logits $\Phi_\ell(b)$\\
+  (contour, support, alignment,\\ crowding vs $z_{<\ell}$)};
+\node[fnode,below=of log] (soft) {softmax over cloud $\to z_\ell$;\\
+  raw weight from support mass};
+\node[fdec,below=of soft] (more) {$\ell<L$?};
+\node[fnode,below=of more] (gate) {normalise $\pi$; SparseRADR gate};
+\node[fterm,below=of gate] (out) {$\{(z_\ell,\pi_\ell)\}$ (differentiable)};
+\draw[farr] (in)--(pre); \draw[farr] (pre)--(log); \draw[farr] (log)--(soft);
+\draw[farr] (soft)--(more);
+\draw[farr] (more.east) to[out=0,in=0] node[flab]{yes} (log.east);
+\draw[farr] (more)--node[flab]{no}(gate); \draw[farr] (gate)--(out);
+\end{tikzpicture}
+\caption{Method A: solver-free representatives on the realisable support.
+No fixed-point iterations, no IFT --- the Hausdorff argument says the
+contour-realisable set is small, so selection replaces optimisation.}
+\label{fig:si}
+\end{figure}
+
+% ===========================================================================
+\section{SMC survival-contour sampler (\file{contours/smc.py}, paper Alg.~2)}
+\label{sec:smc}
+% ===========================================================================
+
+The high-fidelity sampler targets input perturbations whose images
+concentrate on the $\alpha$-contour of a fixed design while only ever
+visiting realisable outcomes $y=g_x(\xi)$:
+\begin{equation}
+\gamma_t(\xi)\ \propto\ p_\xi(\xi)\;
+ e^{-\beta_t\, d_\alpha(g_x(\xi))}\;
+ A_\eta\big(g_x(\xi)\big)\;
+ \widehat\rho_h\big(g_x(\xi)\big)^{\kappa},
+ \qquad d_\alpha(y)=\big|\widehat S(y)-\alpha\big|,
+\end{equation}
+with $\widehat S$ the \emph{hard} empirical survival against a large fixed
+reference cloud, a geometric tempering schedule
+$\beta_t=\beta_{\max}(t/T)^2$, and a Chebyshev/MVaR \emph{attraction field}
+$A_\eta$ built from boundary estimates
+$m_w = r + \mathrm{VaR}_\alpha\!\big(\min_m w_m(y_m-r_m)\big)/w$ over
+Sobol--Dirichlet directions --- used purely as proposal guidance and
+\emph{divided out of the weights at the final stage}, so the terminal target
+is exactly $p_\xi\,e^{-\beta_T d_\alpha}\,\widehat\rho^\kappa$. Mutations are
+random-walk MH (default) or MALA when $g_x$ is differentiable; systematic
+resampling triggers on $\mathrm{ESS}<$ threshold. Representatives are chosen
+from near-contour particles by support-weighted farthest-point selection;
+atom weights aggregate corrected particle mass by nearest representative.
+Diagnostics (ESS trace, acceptance rates, mean contour discrepancy) are
+returned and logged by the benchmark.
+
+Uses: (i) offline evaluation at higher fidelity
+(\code{EVAL\_CONTOUR\_METHOD="smc"}); (ii) the robustness measure driving
+all zeroth-order methods (\S\ref{sec:zo}).
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{SMC contour representatives (one design $x$)}
+draw reference cloud $Y_{\mathrm{ref}}=\{g_x(\xi_j)\}$; build attraction
+centres $\{m_w\}$; init particles $\xi^{(b)}\sim p_\xi$,
+$\log w \leftarrow \log A_\eta + \kappa\log\widehat\rho$\;
+\For{$t=1,\dots,T$}{
+  reweight: $\log w \mathrel{+}= (\beta_{t-1}-\beta_t)\,d_\alpha(y^{(b)})$\;
+  \lIf{$\mathrm{ESS}<$ threshold}{systematic resample; reset $\log w$}
+  \For{$j=1,\dots,J$}{MH move invariant for $\gamma_t$
+    (RW or MALA); track acceptance}
+}
+final correction: $\log w \mathrel{-}= \log A_\eta(y^{(b)})$
+\tcp*{remove guidance bias}
+select $L$ reps by support-weighted farthest point among near-contour
+particles; $\pi_\ell\propto$ corrected mass of nearest-rep cell\;
+\Return{$\{(z_\ell,\pi_\ell)\}$, ESS/acceptance traces}
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 6mm]
+\node[fio] (in) {design $x$, oracle $g_x$};
+\node[fnode,below=of in] (ref) {reference cloud;\\ Chebyshev/MVaR
+  attraction centres};
+\node[fnode,below=of ref] (init) {particles $\sim p_\xi$; static factors
+  into $\log w$};
+\node[fnode,below=of init] (temper) {stage $t$: temper contour term\\
+  $\log w \mathrel{+}= (\beta_{t-1}{-}\beta_t) d_\alpha$};
+\node[fdec,below=of temper] (ess) {ESS $<$ thr.?};
+\node[fnode,right=11mm of ess] (res) {systematic\\ resample};
+\node[fnode,below=of ess] (mh) {$J$ MH/MALA moves\\ invariant for
+  $\gamma_t$};
+\node[fdec,below=of mh] (last) {$t<T$?};
+\node[fnode,below=of last] (corr) {divide out attraction $A_\eta$\\
+  (exact final target)};
+\node[fterm,below=of corr] (out) {farthest-point reps $+$ weights\\
+  ESS / acceptance diagnostics};
+\draw[farr] (in)--(ref); \draw[farr] (ref)--(init);
+\draw[farr] (init)--(temper); \draw[farr] (temper)--(ess);
+\draw[farr] (ess)--node[flab]{yes}(res); \draw[farr] (res)|-(mh);
+\draw[farr] (ess)--node[flab]{no}(mh); \draw[farr] (mh)--(last);
+\draw[farr] (last.west) to[out=180,in=180] node[flab]{yes} (temper.west);
+\draw[farr] (last)--node[flab]{no}(corr); \draw[farr] (corr)--(out);
+\end{tikzpicture}
+\caption{SMC sampler (paper Algorithm 2): tempered targets on the
+realisable support, guidance bias removed at the final stage.}
+\label{fig:smc}
+\end{figure}
+
+% ===========================================================================
+\section{Hypervolume and path machinery (\file{hv/})}
+\label{sec:hv}
+% ===========================================================================
+
+\subsection{Differentiable HVI against fixed fronts
+  (\file{hv/hypervolume.py})}
+Exact hypervolume of detached fronts uses BoTorch's
+\code{DominatedPartitioning}. For a \emph{fixed} historical front $F$,
+the non-dominated region decomposes into disjoint cells
+$[l_k,u_k]$ (\code{NondominatedPartitioning}); the $q{=}1$ improvement of a
+differentiable candidate point $z$ is the exact, smooth-in-$z$ expression
+\begin{equation}
+\HVI(z\,|\,F,r)=\sum_{k}\prod_{m=1}^{M}
+ \big[\min(u_{k,m},z_m)-l_{k,m}\big]_+ .
+\label{eq:cellhvi}
+\end{equation}
+\code{batched\_hvi\_against\_cells} evaluates \eqref{eq:cellhvi} for a
+$\dots\times L\times M$ candidate block against $R$ padded cached
+decompositions ($R\times C\times M$ with validity mask) in one tensor
+operation, returning $\dots\times R\times L$.
+
+\subsection{Cached path decompositions and EHVR (\file{hv/paths.py})}
+A \emph{path} picks one representative per design;
+\code{build\_cached\_path\_decompositions} samples $R$ paths with an
+explicit generator (vectorised multinomial), reduces each to its
+non-dominated front, \emph{merges numerically identical front states}
+(rounded-tuple hash) while aggregating their empirical path mass, and pads
+the cell bounds. \code{exact\_or\_mc\_ehvr} computes \eqref{eq:ehvr} by full
+enumeration when $\prod_i L_i$ is below a threshold (arbitrary-precision
+Python integers---no overflow) and by Monte Carlo otherwise; \emph{both}
+branches aggregate probability mass per distinct front before computing
+hypervolume, so each unique front is measured exactly once.
+\code{union\_hypervolume} implements the over-crediting diagnostic (D7):
+$\HV(\bigcup_i \{z_{i,\ell}\}_\ell)$, an \emph{upper bound} that treats all
+representatives as jointly realisable; the gap
+$\mathrm{union}-\EHVR$ is logged every iteration.
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{EHVR with unique-front aggregation}
+\KwIn{measures $\{(z_{i,\ell},\pi_{i,\ell})\}_{i\le n}$, ref $r$}
+\uIf{$\prod_i L_i \le$ enumeration threshold}{
+  \For{every index combination $(\ell_1..\ell_n)$}{
+    $p\leftarrow\prod_i\pi_{i,\ell_i}$;\ \
+    $F\leftarrow \ND\{z_{i,\ell_i}\}$;\ \
+    $\mathrm{mass}[\mathrm{key}(F)]\mathrel{+}=p$}
+}\Else{
+  sample $R$ paths from generator; per path accumulate
+  $\mathrm{mass}[\mathrm{key}(F)]\mathrel{+}=1/R$\;
+}
+\Return{$\sum_{F}\mathrm{mass}[F]\cdot\HV(F;r)$
+  \emph{(one HV per unique front)}}
+\end{algorithm}
+
+% ===========================================================================
+\section{Acquisitions}
+% ===========================================================================
+
+\subsection{Rep-EHVI (\file{acquisitions/rep\_ehvi.py})}
+\label{sec:repehvi}
+
+The proposed acquisition. Two path-cache scopes
+(\code{PATH\_CACHE\_SCOPE}):
+
+\paragraph{\code{instance} (default; qNEHVI-style caching).}
+At construction: sample the baseline posterior once (fixed-seed Sobol QMC),
+build the historical representative measures
+(\code{differentiable=False}), and cache $R$ padded path decompositions
+per posterior sample $s$. Each \code{forward(X)}: sample only the
+candidate's marginal posterior (fixed base samples), build the
+\emph{differentiable} candidate measure, and score
+\begin{equation}
+\widehat{\mathrm{RepEHVI}}(x)=\frac1S\sum_{s=1}^{S}\;
+ \sum_{\rho=1}^{R_s} p_{s,\rho}
+ \sum_{\ell}\pi^{(s)}_{x,\ell}\,
+ \HVI\!\big(z^{(s)}_{x,\ell}\,\big|\,\text{cells}_{s,\rho}\big)
+ \;-\;\lambda_{\mathrm{card}}\tilde L^{(s)}_x,
+\label{eq:repehvi}
+\end{equation}
+via one call to \code{batched\_hvi\_against\_cells} per $s$ --- the
+candidate representative sum is Rao--Blackwellised exactly; only historical
+paths are sampled. The acquisition is a \emph{deterministic, smooth}
+function of $x$; per-forward cost contains no box decomposition and no
+global-RNG use. \paragraph{\code{forward} (ablation).} The legacy exact
+joint coupling: baseline$+$candidate posterior re-sampled per call, path
+decompositions rebuilt per $(s,b)$; retained to quantify the cost/benefit,
+made deterministic by re-seeding a local generator at the top of every call.
+
+The measure builder is a pluggable class attribute
+(\code{measure\_builder}); \code{rep\_ehvi\_si} overrides only this hook.
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{Rep-EHVI, instance scope}
+\textbf{construct}$(model, X_{1:n}, \text{seed})$:\\
+\Indp sample baseline posterior once (seed$+101$) $\to$ clouds
+ $(S\times n\times N_w\times M)$\;
+ build historical measures (non-diff.); \For{$s=1..S$}{cache padded path
+ decomposition from generator(seed$+1000+s$)}
+\Indm
+\textbf{forward}$(X)$:\\
+\Indp sample candidate marginal (fixed base samples) $\to$
+ $(S\times b\times N_w\times M)$\;
+ build \emph{differentiable} candidate measure
+ (\S\ref{sec:solver} or \S\ref{sec:si})\;
+ \For{$s=1..S$}{$\mathrm{HVI}\leftarrow$ batched cells op;\ \
+  utility $\leftarrow$ path- and $\pi$-weighted sum \eqref{eq:repehvi}}
+ \Return{mean over $s$ $-$ cardinality penalty}
+\Indm
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 5mm]
+\node[fterm] (c0) {\_\_init\_\_ (once per BO iteration)};
+\node[fnode,below=of c0] (c1) {baseline posterior, $S$ QMC draws\\
+  (seed $+101$)};
+\node[fnode,below=of c1] (c2) {historical rep.\ measures\\
+  (non-differentiable)};
+\node[fcache,below=of c2] (c3) {cache: $R$ padded path cells $+$\\
+  merged path masses, per $s$};
+\node[fterm,right=23mm of c0] (f0) {forward$(X)$ (many times)};
+\node[fnode,below=of f0] (f1) {candidate marginal posterior\\
+  (fixed base samples)};
+\node[fnode,below=of f1] (f2) {\emph{differentiable} candidate\\
+  measure (solver / SI)};
+\node[fnode,below=of f2] (f3) {batched HVI vs cached cells\\
+  ($b\times R\times L$ one op per $s$)};
+\node[fnode,below=of f3] (f4) {$\pi$-weighted, path-weighted,\\
+  $S$-averaged $-$ card.\ penalty};
+\node[fterm,below=of f4] (f5) {smooth deterministic $\alpha(x)$};
+\draw[farr] (c0)--(c1); \draw[farr] (c1)--(c2); \draw[farr] (c2)--(c3);
+\draw[farr] (f0)--(f1); \draw[farr] (f1)--(f2); \draw[farr] (f2)--(f3);
+\draw[farr] (f3)--(f4); \draw[farr] (f4)--(f5);
+\draw[farr,dashed] (c3.east) -- ++(4mm,0) |- (f3.west);
+\end{tikzpicture}
+\caption{Rep-EHVI with instance-scope caching: all box decompositions live
+in \code{\_\_init\_\_}; \code{forward} is pure tensor algebra.
+\code{rep\_ehvi\_si} (Fig.~\ref{fig:si}) swaps only the ``candidate
+measure'' box.}
+\label{fig:repehvi}
+\end{figure}
+
+\subsection{Directional robust EI
+  (\file{acquisitions/directional.py}, Method B)}
+\label{sec:direi}
+
+Replaces the hypervolume utility by direction-averaged Chebyshev
+improvement along the learned (Sparse)RADR directions:
+\begin{equation}
+\mathrm{DirRepEI}(x)=\mathbb{E}_{f}\,\mathbb{E}_{\text{paths}}
+ \Big[\sum_\ell \pi_{x,\ell}\,
+ \big[s_{w_\ell}(z_{x,\ell})-\max_{y\in\text{path}} s_{w_\ell}(y)\big]_+\Big],
+ \qquad s_w(y)=\min_m w_m\,(y_m-r_m).
+\label{eq:direi}
+\end{equation}
+Because $\max$ of a monotone scalarisation over a set equals the max over
+its non-dominated subset, the historical cache stores the \emph{raw padded
+path point sets} ($R\times n\times M$) --- \textbf{no box decompositions
+anywhere}. The soft-plus form of $[\cdot]_+$ (config) keeps gradients alive
+below the incumbent. $s_w$ is the same scalarisation through which the MVaR
+boundary is recovered, so improvement along $w_\ell$ is improvement of the
+$\alpha$-robust threshold on that trade-off ray. Instance/forward scopes
+mirror Rep-EHVI.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 6mm]
+\node[fio] (in) {candidate clouds ($S\times b\times N_w\times M$)};
+\node[fnode,below=of in] (meas) {differentiable measure $+$\\
+  directions $W$ (RADR / fixed)};
+\node[fcache,right=10mm of meas] (cache) {cached path point sets\\
+  $R\times n\times M$ (instance)};
+\node[fnode,below=of meas] (cand) {candidate scalarisation\\
+  $s_\ell=\min_m w_{\ell m}(z_{\ell m}{-}r_m)$};
+\node[fnode,below=of cand] (base) {per-path incumbents\\
+  $B_{\rho\ell}=\max_n s_{w_\ell}(y_{\rho n})$};
+\node[fnode,below=of base] (imp) {softplus$(s_\ell-B_{\rho\ell})$;\\
+  $\pi$-weighted, path-avg., $S$-avg.};
+\node[fterm,below=of imp] (out) {$\mathrm{DirRepEI}(x)$};
+\draw[farr] (in)--(meas); \draw[farr] (meas)--(cand);
+\draw[farr] (cache)|-(base);
+\draw[farr] (cand)--(base); \draw[farr] (base)--(imp);
+\draw[farr] (imp)--(out);
+\end{tikzpicture}
+\caption{Method B: hypervolume replaced by a bundle of direction-wise
+robust improvements; the entire pipeline is elementary tensor algebra.}
+\label{fig:direi}
+\end{figure}
+
+\subsection{Model-based baselines (\file{acquisitions/baselines.py})}
+
+All BoTorch-native, sharing one construction pattern
+(Fig.~\ref{fig:basepattern}); each is one factory function.
+
+\begin{center}\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+method & objective on perturbation block & acquisition & model \\
+\midrule
+\code{mars} & VaR$_\alpha$ of random Chebyshev scalarisation & qLogNEI & perturbed \\
+\code{expectation\_nehvi} & \code{MultiOutputExpectation} (Bayes risk) & qLogNEHVI & perturbed \\
+\code{ivar\_nehvi} & \code{IndependentVaR} (component-wise VaR) & qLogNEHVI & perturbed \\
+\code{worstcase\_nehvi} & \code{MultiOutputWorstCase} & qLogNEHVI & perturbed \\
+\code{qnehvi\_nominal} & identity (ignores noise) & qLogNEHVI & plain \\
+\code{random} & --- & Sobol draw & none \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent\code{ivar\_nehvi} deliberately instantiates the non-jointness
+pathology the paper analyses (marginal VaRs need not be jointly
+realisable); \code{worstcase\_nehvi} is the conservative worst-case
+reference in the spirit of bounding-box robust MOBO.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 6mm]
+\node[fio] (in) {GP (with / without \code{InputPerturbation})};
+\node[fnode,below=of in] (obj) {risk-measure MC objective\\
+  (VaR-Chebyshev / expectation / iVaR / worst case / id.)};
+\node[fnode,below=of obj] (acq) {qLogNEI / qLogNEHVI\\
+  (prune baseline; fixed-seed QMC sampler)};
+\node[fterm,below=of acq] (out) {$\alpha(x)$ maximised by
+  \code{optimize\_acqf}};
+\draw[farr] (in)--(obj); \draw[farr] (obj)--(acq); \draw[farr] (acq)--(out);
+\end{tikzpicture}
+\caption{Shared pattern of the six literature baselines.}
+\label{fig:basepattern}
+\end{figure}
+
+% ===========================================================================
+\section{Zeroth-order methods driven by the SMC measure
+  (\file{acquisitions/zeroth\_order/}, Method C)}
+\label{sec:zo}
+% ===========================================================================
+
+Three derivative-free optimisers---each in its own file---share the ask/tell
+base of \file{zeroth\_order/base.py}. Their selection signal is the
+\emph{SMC robustness measure} of \S\ref{sec:smc} (reduced budget via the
+\code{ZO\_SMC\_*} keys), memoised per design:
+
+\begin{align}
+\text{scalar fitness (CMA-ES, DE):}\quad
+ \mathrm{fit}(x) &= \mathbb{E}_{\text{paths}}\Big[\textstyle\sum_\ell
+ \pi^{\mathrm{SMC}}_{x,\ell}\,
+ \HVI\!\big(z^{\mathrm{SMC}}_{x,\ell}\,\big|\,F_{\text{path}}\big)\Big],
+\label{eq:zofit}\\
+\text{vector fitness (NSGA-II):}\quad
+ \mathbf f(x) &= \mathbb{E}_{\Pi^{\mathrm{SMC}}_x}[z]
+ = \textstyle\sum_\ell \pi^{\mathrm{SMC}}_{x,\ell}\, z^{\mathrm{SMC}}_{x,\ell}.
+\label{eq:zovec}
+\end{align}
+Eq.~\eqref{eq:zofit} is exactly the marginal EHVR gain that the external
+metric measures, estimated on \code{ZO\_FITNESS\_PATHS} archive paths via
+the cached-cells machinery of \S\ref{sec:hv}; \eqref{eq:zovec} is a
+realisable robust summary vector. Like the external metric, the SMC fitness
+queries the perturbation oracle; the benchmark reports these methods as
+oracle-assisted derivative-free baselines (oracle calls are not charged to
+the nominal budget, the same convention as the evaluation layer). Each
+optimiser proposes exactly one design per benchmark iteration
+(\code{ask}), and updates its internal state when told the evaluation
+(\code{tell}), so it plugs into the same $q{=}1$ loop as every other
+method.
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{Zeroth-order fitness backbone (\file{base.py})}
+\SetKwFunction{Fit}{scalar\_fitness}
+\Fn{\Fit{$x$}}{
+ \lIf{memoised}{\Return cached value}
+ $\Pi^{\mathrm{SMC}}_x \leftarrow$ SMC sampler (\S\ref{sec:smc}) with
+ \code{ZO\_SMC\_*} budget, deterministic per-design seed\;
+ cells $\leftarrow$ cached path decompositions of the archive's SMC
+ measures (\code{ZO\_FITNESS\_PATHS} paths)\;
+ \Return{$\sum_\rho p_\rho \sum_\ell \pi_{x,\ell}
+   \HVI(z_{x,\ell}\,|\,\text{cells}_\rho)$}
+}
+\end{algorithm}
+
+\subsection{CMA-ES (\file{cma\_es.py})}
+Compact $(\mu/\mu_w,\lambda)$-CMA-ES (Hansen \& Ostermeier, 2001) adapted to
+one evaluation per iteration: \code{ask} returns the next unevaluated member
+of the current population; when all $\lambda$ members are told, the strategy
+performs its rank-one/rank-$\mu$ covariance and step-size updates and
+samples the next generation. Mean initialised at the best archive member
+under \eqref{eq:zofit}; $\sigma_0=$ \code{ZO\_CMA\_SIGMA0} in $[0,1]^d$.
+
+\subsection{Differential evolution (\file{differential\_evolution.py})}
+DE/rand/1/bin (Storn \& Price, 1997) in its natural steady-state form: for
+target $i$, \code{ask} builds the trial
+$u = \operatorname{clip}(x_a + F(x_b - x_c))$ with binomial crossover
+(rate CR, forced coordinate $j_{\mathrm{rand}}$); \code{tell} replaces
+$x_i$ if $\mathrm{fit}(u)\ge\mathrm{fit}(x_i)$ and advances the target
+cyclically. Population seeded from the fitness-ranked archive.
+
+\subsection{NSGA-II (\file{nsga2.py})}
+Steady-state NSGA-II (Deb et al., 2002) on the robust summary vectors
+\eqref{eq:zovec}: \code{ask} = binary tournament (rank, then crowding)
+$\to$ SBX crossover $\to$ polynomial mutation; \code{tell} inserts the
+offspring and truncates by fast non-dominated sorting with
+crowding-distance tie-breaks. Ranking on \eqref{eq:zovec} means designs are
+ordered by the robust trade-offs their SMC measures certify, not by
+noiseless nominal outcomes.
+
+\begin{algorithm}[h]
+\footnotesize
+\caption{Zeroth-order ask/tell within the benchmark ($q=1$)}
+\textbf{initialize}$(X_0,Y_0)$: archive $\leftarrow$ shared initial design;
+algorithm state from fitness-ranked archive\;
+\For{benchmark iteration $t$}{
+ $x_t \leftarrow \textbf{ask}(t)$
+ \tcp*{CMA member / DE trial / NSGA-II offspring}
+ evaluate true $y_t = f(x_t)$ (charged to budget)\;
+ \textbf{tell}$(x_t, y_t)$: update fitness memo \eqref{eq:zofit} or
+ \eqref{eq:zovec}; population / distribution update\;
+}
+\end{algorithm}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.0mm and 4mm]
+\node[fterm] (a0) {CMA-ES};
+\node[fnode,below=of a0] (a1) {pop buffer:\\ next member};
+\node[fnode,below=of a1] (a2) {all $\lambda$ told?\\ rank-1/rank-$\mu$
+  update,\\ $\sigma$ path control,\\ resample generation};
+\node[fterm,right=8mm of a0] (b0) {DE/rand/1/bin};
+\node[fnode,below=of b0] (b1) {trial for target $i$:\\
+  $x_a{+}F(x_b{-}x_c)$,\\ bin.\ crossover};
+\node[fnode,below=of b1] (b2) {greedy replace if\\
+  fit(trial) $\ge$ fit($x_i$);\\ next target};
+\node[fterm,right=8mm of b0] (c0) {NSGA-II (steady state)};
+\node[fnode,below=of c0] (c1) {tournament (rank,\\ crowding) $\to$ SBX\\
+  $\to$ poly.\ mutation};
+\node[fnode,below=of c1] (c2) {insert offspring;\\ non-dominated sort\\
+  $+$ crowding truncation};
+\node[fcache,below=10mm of b2] (fit) {shared SMC fitness backbone:
+  memoised $\Pi^{\mathrm{SMC}}_x$, archive path cells,
+  eq.~\eqref{eq:zofit}/\eqref{eq:zovec}};
+\draw[farr] (a0)--(a1); \draw[farr] (a1)--(a2);
+\draw[farr] (b0)--(b1); \draw[farr] (b1)--(b2);
+\draw[farr] (c0)--(c1); \draw[farr] (c1)--(c2);
+\draw[farr,dashed] (a2.south) |- (fit.west);
+\draw[farr,dashed] (b2)--(fit);
+\draw[farr,dashed] (c2.south) |- (fit.east);
+\end{tikzpicture}
+\caption{Method C: three metaheuristics in separate files, one SMC-driven
+fitness backbone.}
+\label{fig:zo}
+\end{figure}
+
+% ===========================================================================
+\section{Benchmark loop and evaluation}
+\label{sec:loop}
+% ===========================================================================
+
+\subsection{One trajectory (\file{benchmark/loop.py})}
+\code{run\_one\_method(method, init\_seed, run\_seed, \dots)} executes one
+BO trajectory. Model-based methods rebuild GP $+$ acquisition each
+iteration and maximise with multi-start L-BFGS-B
+(\code{optimize\_acqf}; 1-D grid fallback); ask/tell methods keep one
+persistent optimiser across iterations; \code{random} draws scrambled
+Sobol. Evaluation \emph{always} receives the benchmark-level config
+(never the method-resolved copy), which guarantees the metric is identical
+across methods and underlies the shared iteration-0 EHVR.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.0mm and 4mm]
+\node[fio] (in) {method, init\_seed $i$, run\_seed $r$};
+\node[fnode,below=of in] (ic) {shared initial design from archive
+  (\S\ref{sec:initconds}); akey $=1000i+r$};
+\node[fnode,below=of ic] (ev0) {evaluate EHVR of initial designs\\
+  (benchmark cfg; eval seeds from $i$ only)};
+\node[fdec,below=of ev0] (kind) {method kind?};
+\node[fnode,below left=5mm and -8mm of kind] (mb) {fit GP (akey);\\
+  build acquisition\\ (seed family $+100\,$akey$+t$);\\ maximise
+  \code{optimize\_acqf}};
+\node[fnode,below=10mm of kind] (at) {persistent optimiser:\\
+  $x_t=$ ask$(t)$};
+\node[fnode,below right=5mm and -8mm of kind] (rnd) {scrambled Sobol\\
+  draw};
+\node[fnode,below=24mm of kind] (evalpt) {evaluate $f(x_t)$; append;\\
+  ask/tell: tell$(x_t,y_t)$};
+\node[fnode,below=of evalpt] (ehvr) {evaluate EHVR of all designs\\
+  (design-measure cache: only the\\ new design's measure is computed)};
+\node[fdec,below=of ehvr] (more) {$t<T$?};
+\node[fterm,below=of more] (out) {trajectories, times, final data\\
+  ($+$ init/run seeds in the record)};
+\draw[farr] (in)--(ic); \draw[farr] (ic)--(ev0); \draw[farr] (ev0)--(kind);
+\draw[farr] (kind)--node[flab]{model}(mb);
+\draw[farr] (kind)--node[flab]{ask/tell}(at);
+\draw[farr] (kind)--node[flab]{random}(rnd);
+\draw[farr] (mb)|-(evalpt); \draw[farr] (at)--(evalpt);
+\draw[farr] (rnd)|-(evalpt);
+\draw[farr] (evalpt)--(ehvr); \draw[farr] (ehvr)--(more);
+\draw[farr] (more.east) to[out=0,in=0] node[flab]{yes} (kind.east);
+\draw[farr] (more)--node[flab]{no}(out);
+\end{tikzpicture}
+\caption{\code{run\_one\_method}: the three execution branches share the
+identical, method-invariant evaluation layer.}
+\label{fig:loop}
+\end{figure}
+
+\subsection{Seeding discipline}
+\label{sec:seeding}
+Every random draw belongs to a named family with a disjoint integer range;
+\code{run\_seed} perturbs only the algorithmic families:
+
+\begin{center}\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+family & seed & varies with & purpose \\
+\midrule
+initial design & \code{init\_seed} & init only & shared archive entry \\
+model perturbations / fitting & $20\text{--}30$k $+$ f(akey, $t$) & init, run, iter & GP randomness \\
+acquisition MC / construction & $50\text{--}60$k $+100\,$akey$+t$ & init, run, iter & QMC base samples, caches \\
+acquisition optimiser / random & $70$k $+100\,$akey$+t$ & init, run, iter & restarts, Sobol draws \\
+zeroth-order state & $60$k $+$ akey & init, run & population sampling \\
+evaluation measures \& paths & $200$k $+10$k$\,\cdot$init & \textbf{init only} & method/run-invariant metric \\
+eval directions & fixed ($12345$) & never & shared protocol \\
+\bottomrule
+\end{tabular}
+\end{center}
+with $\text{akey}=1000\,\code{init\_seed}+\code{run\_seed}$. Because
+evaluation seeds depend only on \code{init\_seed} (and the design-measure
+cache keys measures by design bytes), a given design receives the
+\emph{same} EHVR contribution in every method and every run seed.
+
+\subsection{Evaluation layer (\file{benchmark/evaluation.py})}
+Ground-truth clouds come from \code{exact\_noisy\_outcomes}; per-design
+measures are built by the empirical solver pipeline or the SMC sampler
+(\code{EVAL\_CONTOUR\_METHOD}), pruned to active atoms, and stored in a
+\code{DesignMeasureCache} keyed by the design's byte representation ---
+across a trajectory only the newly proposed design costs measure
+construction, dropping the evaluation cost from quadratic to linear in the
+number of iterations. EHVR then follows \S\ref{sec:hv}; the union-HV gap
+(D7) is logged alongside.
+
+% ===========================================================================
+\section{Shared initial conditions
+  (\file{benchmark/initial\_conditions.py})}
+\label{sec:initconds}
+% ===========================================================================
+
+Exactly paired comparisons require identical starting data.
+\code{get\_initial\_data(ctx, cfg, init\_seed)} loads the design from a
+\code{torch.save} archive with a manifest (problem, dimension, size,
+bounds hash --- mismatches raise); if \code{INITIAL\_CONDITIONS\_FILE} is
+unset, a deterministic default path under
+\code{OUTPUT\_DIR/shared\_initial\_conditions/} is created lazily, so
+\emph{independently launched} per-method scripts
+(\file{scripts/run\_<method>.py}) converge on identical data without
+coordination. Generate ahead of time with
+\file{scripts/generate\_initial\_conditions.py}. Verified property: all 13
+methods report the identical iteration-0 EHVR.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 5mm]
+\node[fnode] (gen) {\file{generate\_initial\_conditions.py}\\
+  \code{--seeds 0 29}};
+\node[fcache,below=of gen] (arch) {archive .pt: manifest $+$\\
+  $\{$seed $\to (X_0, Y_0)\}$};
+\node[fnode,below left=6mm and -2mm of arch] (m1)
+  {\file{run\_mars.py}};
+\node[fnode,below=6mm of arch] (m2) {\file{run\_rep\_ehvi.py}};
+\node[fnode,below right=6mm and -2mm of arch] (m3)
+  {\file{run\_nsga2.py} \dots};
+\node[fterm,below=15mm of arch] (out) {identical iteration-0 EHVR\\
+  $\Rightarrow$ exactly paired trajectories};
+\draw[farr] (gen)--(arch);
+\draw[farr] (arch)--(m1); \draw[farr] (arch)--(m2); \draw[farr] (arch)--(m3);
+\draw[farr] (m1)--(out); \draw[farr] (m2)--(out); \draw[farr] (m3)--(out);
+\end{tikzpicture}
+\caption{Shared initial-conditions workflow. Skipping the explicit
+generation step is safe: the archive is created lazily at a deterministic
+default path.}
+\label{fig:ic}
+\end{figure}
+
+\paragraph{Parallel execution on HPC.}
+The pipeline is deliberately split into three independently schedulable
+stages --- (1) \file{generate\_initial\_conditions.py}, (2) one
+\file{run\_<method>.py} job per method and seed block, (3)
+\file{analyze\_results.py} --- see \file{scripts/hpc/slurm\_example.sh}.
+Each stage-2 job writes to its \emph{own} folder (the per-method runner
+suffixes the method name onto \code{CONFIG\_NAME}; seed blocks are selected
+with \code{SEED\_OFFSET}/\code{N\_SEEDS} and, for the two-level design,
+\code{RUN\_SEED\_OFFSET}/\code{N\_RUN\_SEEDS}), checkpoints and the
+initial-conditions archive are written atomically (tmp $+$ rename), and jobs
+share no mutable files --- so any subset can run, fail, or be resubmitted
+independently. The reporting stage accepts the \emph{parent} folder,
+discovers all job subfolders, and merges their records on
+$(\text{method},\text{init},\text{run})$ cells into one exactly paired
+analysis.
+
+% ===========================================================================
+\section{Two-level bias--variance protocol
+  (\file{benchmark/bias\_variance.py})}
+\label{sec:bv}
+% ===========================================================================
+
+With $I$ initialisation seeds and $R$ run seeds per initialisation, let
+$V_{ir}$ be the final EHVR of a method in cell $(i,r)$. The one-way
+random-effects decomposition separates variability \emph{inherited from the
+starting design} from variability \emph{produced by the algorithm}:
+\begin{gather}
+\mathrm{MSW}=\frac1I\sum_i \operatorname{var}_r(V_{i\cdot}),\qquad
+\mathrm{MSB}=R\,\operatorname{var}_i\big(\bar V_{i\cdot}\big),\\[1mm]
+\widehat\sigma^2_{\mathrm{run}}=\mathrm{MSW},\qquad
+\widehat\sigma^2_{\mathrm{init}}
+ =\max\!\Big(0,\frac{\mathrm{MSB}-\mathrm{MSW}}{R}\Big),\qquad
+\mathrm{ICC}=\frac{\widehat\sigma^2_{\mathrm{init}}}
+ {\widehat\sigma^2_{\mathrm{init}}+\widehat\sigma^2_{\mathrm{run}}}.
+\label{eq:anova}
+\end{gather}
+Reported per method (final EHVR and AUC): the grand mean with the
+cluster-robust standard error
+$\mathrm{SE}=\operatorname{sd}_i(\bar V_{i\cdot})/\sqrt I$ (runs within an
+initialisation are dependent); \eqref{eq:anova}; if an
+\code{ORACLE\_EHVR} is configured, the absolute bias
+$\bar V-\mathrm{oracle}$ and
+$\mathrm{MSE}=\text{bias}^2+\widehat\sigma^2_{\mathrm{init}}
+ +\widehat\sigma^2_{\mathrm{run}}$; and always the \emph{relative} bias
+against \code{BASELINE\_METHOD}: per-cell paired differences
+$D_{ir}=V^{(m)}_{ir}-V^{(b)}_{ir}$ with the same decomposition and a
+one-sided cluster-robust paired $t$-test on the per-init mean differences
+$\bar D_{i\cdot}$. Console table $+$
+\file{bias\_variance\_summary.csv}; activated whenever
+\code{N\_INIT\_SEEDS} is set and \code{N\_RUN\_SEEDS}$>1$.
+
+% ===========================================================================
+\section{Statistics and the standalone analysis tool}
+% ===========================================================================
+
+\subsection{Paired statistics (\file{benchmark/reporting.py})}
+For each method vs the baseline, paired on $(\text{init},\text{run})$
+cells: one-sided paired $t$ and Wilcoxon signed-rank on final EHVR, EHVR
+gain, and trajectory AUC; Cohen's $d_z$ and the common-language effect
+size; iteration-wise mean-difference curves with Holm-corrected
+significance markers; sample-efficiency hitting times of the baseline's
+final EHVR (censored-aware) with attainment curves; the union-HV
+over-crediting gap. Everything is emitted as console reports and
+machine-readable \code{stats\_*} CSV/JSON files.
+
+\subsection{\file{scripts/analyze\_results.py}}
+The standalone tool: point it at any benchmark output folder and it
+reloads the run records (checkpoint pickle, or reconstruction from
+\file{trajectories.csv}), recomputes \emph{all} statistics above ($+$ the
+bias--variance block for two-level folders), writes
+\file{analysis\_summary.txt} $+$ the CSVs, and renders the comparison
+plots into \code{<folder>/analysis/}: EHVR trajectories with
+cluster-robust bands; final-EHVR and AUC boxes; paired-difference forest
+plots with 95\% CIs and $p$-values; Holm-marked iteration-wise difference
+curves; attainment curves; hitting-time boxes; the union-HV gap; stacked
+$\sigma^2_{\mathrm{init}}/\sigma^2_{\mathrm{run}}$ bars with ICC labels;
+and timing.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=3.0mm and 5mm]
+\node[fio] (in) {output folder address};
+\node[fnode,below=of in] (load) {load \code{results\_checkpoint.pkl}\\
+  (fallback: rebuild from CSVs);\\ read \code{resolved\_config.json}};
+\node[fnode,below=of load] (stats) {paired tests, effect sizes,\\
+  Holm iteration-wise, hitting times};
+\node[fnode,right=10mm of stats] (bv) {two-level? bias--variance\\
+  decomposition \eqref{eq:anova}};
+\node[fnode,below=of stats] (plots) {render 10 comparison plots\\
+  (pdf/png/svg)};
+\node[fterm,below=of plots] (out) {\code{<folder>/analysis/}:\\ summary txt
+  $+$ CSVs $+$ figures};
+\draw[farr] (in)--(load); \draw[farr] (load)--(stats);
+\draw[farr] (load.east) -| (bv.north);
+\draw[farr] (stats)--(plots); \draw[farr] (bv)|-(plots);
+\draw[farr] (plots)--(out);
+\end{tikzpicture}
+\caption{\file{analyze\_results.py}: statistics and plots from a folder
+address alone; benchmark outputs are never modified.}
+\label{fig:analyze}
+\end{figure}
+
+% ===========================================================================
+\section{Configuration reference (selected keys)}
+% ===========================================================================
+
+\begin{center}\footnotesize
+\begin{tabular}{@{}llp{7.6cm}@{}}
+\toprule
+group & keys & meaning \\
+\midrule
+protocol & \code{N\_SEEDS} / \code{N\_INIT\_SEEDS},
+ \code{N\_RUN\_SEEDS} & single-level vs two-level seeding
+ (\S\ref{sec:bv}) \\
+ & \code{INITIAL\_CONDITIONS\_FILE} & shared archive
+ (\S\ref{sec:initconds}); lazy default when unset \\
+ & \code{BASELINE\_METHOD}, \code{ORACLE\_EHVR} & statistics targets \\
+measure & \code{N\_REPRESENTATIVES}, \code{SURVIVAL\_TAU},
+ \code{SUPPORT\_*} & survival machinery (\S\ref{sec:survival}) \\
+solver & \code{CONTOUR\_FORWARD\_*}, \code{GRAD\_MODE},
+ \code{IFT\_*} & forward solve and gradient mode (\S\ref{sec:solver}) \\
+directions & \code{REPRESENTATIVE\_DIRECTION\_MODE},
+ \code{RADR\_*}, \code{SPARSE\_RADR\_*} & RADR / fixed;
+ compression \\
+SI variant & \code{SI\_TAU}, \code{SI\_*\_WEIGHT} &
+ support-intersection logits (\S\ref{sec:si}) \\
+directional & \code{DIR\_EI\_*} & softplus improvement,
+ $\pi$-weighting (\S\ref{sec:direi}) \\
+zeroth-order & \code{ZO\_POPULATION}, \code{ZO\_SMC\_*},
+ \code{ZO\_FITNESS\_PATHS}, per-algorithm knobs &
+ Method C budgets and hyperparameters (\S\ref{sec:zo}) \\
+acquisition & \code{MC\_SAMPLES\_ACQ}, \code{PATH\_SAMPLES\_ACQ},
+ \code{PATH\_CACHE\_SCOPE} & Rep-EHVI sampling and caching \\
+evaluation & \code{EVAL\_*}, \code{EVAL\_CONTOUR\_METHOD} &
+ metric fidelity; empirical vs SMC measures \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ===========================================================================
+\section{Theory module: the submodular lower bound (\file{prmobo/theory/}, v2.1.0)}
+% ===========================================================================
+
+The module is the executable counterpart of the paper's non-asymptotic lower
+bound (main text ``A non-asymptotic lower bound from submodularity''; proofs
+and validation protocol in the online supplement). It is deliberately
+\emph{torch-free}: \file{prmobo/\_\_init\_\_.py} degrades gracefully when
+\code{torch} is absent, so the numpy backend runs on a bare
+\code{numpy/scipy/matplotlib} environment.
+
+\begin{center}\footnotesize
+\begin{tabular}{@{}lp{9.2cm}@{}}
+\toprule
+file & contents \\
+\midrule
+\file{submodular.py} & exact hypervolume (2-D staircase, recursive $M\ge3$),
+ vectorised 2-D HVI, \code{EHVRSetFunction} over coupled-path outcome tensors
+ with exact marginal gains, exact total curvature $c$ on the positive ground
+ set, machine-precision submodularity/monotonicity checks, greedy with
+ forbidden sets, $\kappa_c(T)$ and the per-horizon $\varepsilon$-greedy
+ floor \\
+\file{np\_gp.py} & RBF-ARD GP by multistart MLE (jittered Cholesky) with
+ per-objective information gain
+ $\gamma=\tfrac12\log\det(I+K/\sigma_n^2)$ \\
+\file{bound.py} & the paper's constants verbatim: $\beta_t$, the hypervolume
+ Lipschitz constant $L=MB^{M-1}$, the information-gain error budget $r_T$,
+ and the assembled theoretical floor \\
+\file{np\_problems.py} & exact numpy transcriptions of the BoTorch robust
+ toy problem and the 2/3/4-objective GMM family with canonical reference
+ points and perturbation scales \\
+\file{torch\_backend.py} & \code{--backend prmobo}: adapter that reuses the
+ exact benchmark problems, perturbation laws and reference points through
+ \code{load\_config}/\code{build\_context} \\
+\file{validate.py} & the BV-1/2/3 protocol (structural checks; gain-envelope
+ calibration with geometric vs.\ fitted Lipschitz constants; measured and
+ theoretical floors along greedy gain-UCB/gain-mean runs against a disjoint
+ greedy oracle) and the four-panel summary figure \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent Entry points: \code{python scripts/run\_bound\_validation.py
+--backend numpy --problem toy --iterations 40 --seeds 8} reproduces the
+supplement demonstration in minutes on CPU
+(\file{output/bound\_validation/}); \code{--backend prmobo --config
+configs/canonical\_toy.json} runs the identical protocol on the benchmark's
+own problem stack; \file{slurm/bound\_validation\_cpu.slurm} wraps both for
+CSF3. Expected structural results: zero submodularity violations (the Monte
+Carlo estimator is an exact finite mixture of coverage functions) and
+$c=1.0000$ on dense grids, where near-duplicate designs drive some marginal
+gain to zero; on coarser ground sets $c<1$ and the curvature floor strictly
+sharpens the $1-1/e$ floor.
+
+% ===========================================================================
+\section{Test suite map (\file{tests/}, 60 tests)}
+% ===========================================================================
+
+\begin{center}\footnotesize
+\begin{tabular}{@{}lp{9.6cm}@{}}
+\toprule
+file & verifies \\
+\midrule
+\file{test\_gradients.py} & IFT gradients match central finite differences
+ (\code{cg} strict, \code{neumann} moderate); \code{unroll} bias is
+ reproduced; forward value identical across modes; cg/neumann agreement on
+ a well-conditioned cloud \\
+\file{test\_hypervolume.py} & cell-HVI \eqref{eq:cellhvi} equals exact HV
+ differences; batched-vs-loop equality; padding masks \\
+\file{test\_paths.py} & exact-enumeration EHVR equals MC within tolerance;
+ unique-front aggregation equals naive per-path computation; generator
+ determinism \\
+\file{test\_smc.py} & SMC representatives lie near the empirical contour;
+ attraction correction; reproducibility; diagnostics \\
+\file{test\_acquisitions.py} & every registered method completes a full
+ benchmark iteration; override-defined ablations resolve without mutating
+ the benchmark config \\
+\file{test\_initial\_conditions.py} & lazy creation, reload equality,
+ distinct seeds, manifest mismatch raises \\
+\file{test\_bias\_variance.py} & ANOVA estimators recover planted
+ $\sigma_{\mathrm{init}},\sigma_{\mathrm{run}}$; paired relative-bias test
+ detects a planted gap \\
+\file{test\_zeroth\_order.py} & ask/tell protocol, bounds, memoised
+ deterministic SMC fitness for all three optimisers \\
+\file{test\_theory\_bound.py} & exact HV vs.\ Monte Carlo ($M\!=\!2,3$);
+ vectorised HVI vs.\ exact differences; submodularity/monotonicity of the
+ estimator (zero violations); marginals vs.\ naive; curvature identity and
+ range; greedy $\ge\kappa_c(T)\times$ brute-force optimum;
+ $\varepsilon$-greedy floor identities; $\kappa_c$ limits; bound-constant
+ monotonicity; GP interpolation and positive information gain; end-to-end
+ toy floors (torch-free) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ===========================================================================
+\section{How-to recipes}
+% ===========================================================================
+
+\paragraph{Add a method.} Write a factory
+(\code{(model, X\_baseline, ctx, cfg, seed) $\to$ acquisition}) or an
+ask/tell class ($\to$ \file{zeroth\_order/base.py}); register one
+\code{MethodSpec}; create the thin \file{scripts/run\_<name>.py}. Nothing
+else changes --- evaluation, statistics, plots, and the bias--variance
+report pick it up automatically.
+
+\paragraph{Add an ablation.} No code: add an entry to
+\code{METHOD\_OVERRIDES} with \code{BASE\_METHOD} and the keys to change
+(see \file{configs/ablations/}).
+
+\paragraph{Reproduce a paper table.} Generate the shared initial
+conditions, run the benchmark config (or the per-method scripts on a
+cluster), then \code{python scripts/analyze\_results.py <folder>}.
+
+\paragraph{Verify gradients after modifying the solver.}
+\code{python scripts/check\_gradients.py} and
+\code{pytest tests/test\_gradients.py}.
+
+\end{document}

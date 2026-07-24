@@ -1,0 +1,34 @@
+#!/bin/bash
+# Sanity checks before submitting. Run on the login node from the package root.
+#   bash scripts/preflight.sh
+set -u
+pass=0; fail=0
+chk(){ if eval "$2" >/dev/null 2>&1; then echo "PASS  $1"; pass=$((pass+1));
+       else echo "FAIL  $1  -- $3"; fail=$((fail+1)); fi }
+
+chk "sbatch available"            "command -v sbatch" "not on a Slurm login node?"
+chk "package root"                "test -f scripts/run_benchmark.py" "cd into the unzipped package first"
+chk "anaconda module loads"       "module load apps/binapps/anaconda3/2023.09" "check 'module avail anaconda'"
+module load apps/binapps/anaconda3/2023.09 2>/dev/null
+ENV="${PRMOBO_ENV:-prmobo}"
+chk "conda env '${ENV}' exists"   "conda env list | grep -q \"^${ENV} \\|/${ENV}\$\"" "run: bash scripts/bootstrap_env.sh (or export PRMOBO_ENV=<your env>)"
+chk "prmobo imports in '${ENV}'"  "conda run -n ${ENV} python -c 'import prmobo, torch, botorch'" "run: bash scripts/bootstrap_env.sh"
+chk "initial-design archives"     "test \$(ls output/shared_initial_conditions/*.pt 2>/dev/null | wc -l) -ge 30" "archives missing -- re-unzip the package"
+chk "configs parse"               "conda run -n ${ENV} python - <<'PY'
+import glob, json, sys
+sys.path.insert(0, 'src')
+from prmobo.config import parse_args_and_load_config
+for p in sorted(glob.glob('configs/canonical_*.json'))[:5]:
+    sys.argv=['x', p]; parse_args_and_load_config()
+PY" "config parse error -- see message above"
+chk "reporting AUC (numpy compat)"  "conda run -n ${ENV} python - <<'PY'
+import sys
+sys.path.insert(0, 'src')
+from prmobo.benchmark.reporting import trapezoidal_auc
+assert abs(trapezoidal_auc([0.0, 1.0, 2.0]) - 2.0) < 1e-12
+PY" "numpy API mismatch in reporting -- is the trapezoid shim present?"
+
+echo; echo "${pass} passed, ${fail} failed"
+echo "(Seed tasks exiting in ~8s with ExitCode 1:0 show the missing-env"
+echo " signature that the checks above diagnose.)"
+[ ${fail} -eq 0 ] && echo "Ready: bash scripts/submit_all.sh"
