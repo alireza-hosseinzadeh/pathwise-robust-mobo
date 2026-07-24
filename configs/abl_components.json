@@ -1,0 +1,60 @@
+{
+  "ALPHA": 0.9,
+  "BASELINE_METHOD": "rep_ehvi",
+  "CONFIG_NAME": "abl_components",
+  "CONTOUR_FORWARD_MAX_STEPS": 60,
+  "CONTOUR_STEPS": 10,
+  "EHVR_EXACT_ENUM_THRESHOLD": 512,
+  "EHVR_PATH_SAMPLES": 512,
+  "EVAL_NOISE_SAMPLES": 512,
+  "FUNCTION_NAME": "toy",
+  "IFT_CG_ITERS": 12,
+  "ITERATIONS": 8,
+  "MC_SAMPLES_ACQ": 4,
+  "METHODS": [
+    "mars",
+    "rep_ehvi",
+    "rep_ehvi_nosparse",
+    "rep_ehvi_nomerge",
+    "rep_ehvi_jointcache",
+    "rep_ehvi_L1"
+  ],
+  "METHOD_OVERRIDES": {
+    "rep_ehvi_L1": {
+      "BASE_METHOD": "rep_ehvi",
+      "N_REPRESENTATIVES": 1,
+      "SPARSE_RADR_ENABLED": false
+    },
+    "rep_ehvi_jointcache": {
+      "BASE_METHOD": "rep_ehvi",
+      "PATH_CACHE_SCOPE": "forward"
+    },
+    "rep_ehvi_nomerge": {
+      "BASE_METHOD": "rep_ehvi",
+      "PATH_CACHE_MERGE_EQUIVALENT_FRONTS": false
+    },
+    "rep_ehvi_nosparse": {
+      "BASE_METHOD": "rep_ehvi",
+      "SPARSE_RADR_ENABLED": false
+    }
+  },
+  "N_INITIAL_POINTS": 4,
+  "N_REPRESENTATIVES": 3,
+  "N_SEEDS": 4,
+  "N_W_MODEL": 16,
+  "OPT_BATCH_LIMIT": 5,
+  "OPT_NUM_RESTARTS": 1,
+  "OPT_RAW_SAMPLES": 32,
+  "PATH_SAMPLES_ACQ": 5,
+  "PERTURBATION_KWARGS": {
+    "method": "sobol-normal",
+    "std_dev": 0.1
+  },
+  "RADR_FORWARD_MAX_STEPS": 40,
+  "REFERENCE_POINT": [
+    -14.1951,
+    -3.1887
+  ],
+  "RESUME_COMPLETED": true,
+  "VERBOSE_ITERATIONS": false
+}

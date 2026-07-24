@@ -1,0 +1,42 @@
+{
+  "ALPHA": 0.9,
+  "BASELINE_METHOD": "mars",
+  "CONFIG_NAME": "paper_dtlz2",
+  "CONTOUR_FORWARD_MAX_STEPS": 60,
+  "CONTOUR_STEPS": 10,
+  "EHVR_EXACT_ENUM_THRESHOLD": 512,
+  "EHVR_PATH_SAMPLES": 512,
+  "EVAL_NOISE_SAMPLES": 512,
+  "FUNCTION_NAME": "dtlz2",
+  "IFT_CG_ITERS": 12,
+  "ITERATIONS": 10,
+  "MC_SAMPLES_ACQ": 4,
+  "METHODS": [
+    "mars",
+    "rep_ehvi",
+    "qnehvi_nominal",
+    "expectation_nehvi",
+    "random",
+    "mars_ucb",
+    "qnparego_nominal"
+  ],
+  "N_INITIAL_POINTS": 6,
+  "N_REPRESENTATIVES": 3,
+  "N_SEEDS": 5,
+  "N_W_MODEL": 16,
+  "OPT_BATCH_LIMIT": 5,
+  "OPT_NUM_RESTARTS": 1,
+  "OPT_RAW_SAMPLES": 32,
+  "PATH_SAMPLES_ACQ": 5,
+  "PERTURBATION_KWARGS": {
+    "method": "sobol-normal",
+    "std_dev": 0.05
+  },
+  "RADR_FORWARD_MAX_STEPS": 40,
+  "REFERENCE_POINT": [
+    -1.4,
+    -1.4
+  ],
+  "RESUME_COMPLETED": true,
+  "VERBOSE_ITERATIONS": false
+}
