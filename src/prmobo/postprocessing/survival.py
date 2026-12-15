@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Post-processing utilities for final robust-design recommendation.
 
 The acquisition functions in the paper use path-wise hypervolume improvement.
@@ -7,8 +9,6 @@ choices a decision maker can make after optimization.
 All objectives are assumed to be maximized. Convert minimization objectives before
 calling these routines.
 """
-
-from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np

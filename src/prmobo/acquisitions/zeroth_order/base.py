@@ -39,7 +39,9 @@ from ...contours.smc import smc_contour_representatives
 from ...hv.hypervolume import (
     batched_hvi_against_cells,
 )
+from ...hv.hypervolume import hypervolume_general
 from ...hv.paths import build_cached_path_decompositions
+from ...hv.scalarization import cvar_lower, lower_quantile_index
 from ...problems import ProblemContext
 from ...utils.sampling import make_generator
 
@@ -56,6 +58,8 @@ class ZerothOrderOptimizer(ABC):
         self.X: torch.Tensor = torch.empty(0, self.dim, **ctx.tkwargs)
         self.Y: torch.Tensor = torch.empty(0, ctx.M, **ctx.tkwargs)
         self._measures: Dict[bytes, Dict[str, object]] = {}
+        self._outcomes: Dict[bytes, torch.Tensor] = {}
+        self._archive_H_cache = None
         self._scalar_fitness: Dict[bytes, float] = {}
 
     # ------------------------------------------------------------------
@@ -81,7 +85,14 @@ class ZerothOrderOptimizer(ABC):
             )
         return self._measures[key]
 
-    def _archive_paths(self) -> Dict[str, torch.Tensor]:
+    def _archive_paths(self) -> Dict[str, torch.Tensor] | None:
+        # v2.11.2: only the SMC signal reads these path decompositions. Under the path-wise and
+        # nominal signals (the defaults) every tell built them and nothing used them, which cost
+        # CMA-ES and DE tens of hours per run at five objectives and more. Skipping them changes
+        # no result: the SMC measures and the decompositions draw from their own seeded
+        # generators, and the path-wise fitness never reads them.
+        if str(self.cfg.ZO_SIGNAL) in ("pathwise", "nominal"):
+            return None
         reps = [self.measure(self.X[i])["reps"]
                 for i in range(self.X.shape[0])]
         weights = [self.measure(self.X[i])["weights"]
@@ -94,13 +105,71 @@ class ZerothOrderOptimizer(ABC):
             cfg=self.cfg, generator=gen,
         )
 
+    # ------------------------------------------------------------------
+    # Path-wise signal (v2.7): the gain in the realised-front measure,
+    # from exact perturbed outcomes (oracle access), memoised per design.
+    # ------------------------------------------------------------------
+    def outcomes(self, x: torch.Tensor) -> torch.Tensor:
+        """``J x M`` exact outcomes of one design under ``ZO_EVAL_DRAWS`` draws."""
+        key = self._key(x)
+        if key not in self._outcomes:
+            if str(self.cfg.ZO_SIGNAL) == "nominal":
+                # one exact nominal evaluation: the fitness of an NSGA-II without a
+                # noise model (Daulton et al., 2022, use pymoo's NSGA-II this way)
+                self._outcomes[key] = self.ctx.eval_problem(x.reshape(1, -1)).detach()
+            else:
+                # v2.9.8: one pseudo-random stream per design. Up to v2.9.7 each design took
+                # the scrambled Sobol sequence of its own seed, and such sequences are
+                # correlated draw for draw across seeds, so the realised-front fitness of
+                # CMA-ES and DE scored a mixed coupling (defect (b) of the CHANGELOG).
+                design_seed = self.seed + 7919 * (len(self._outcomes) + 1)
+                self._outcomes[key] = self.ctx.exact_noisy_outcomes(
+                    x=x, n_noise=int(self.cfg.ZO_EVAL_DRAWS), seed=design_seed, base="pseudo").detach()
+        return self._outcomes[key]
+
+    def _risk(self, H: torch.Tensor) -> float:
+        if str(self.cfg.ZO_RISK) == "mean":
+            return float(H.mean())
+        return float(cvar_lower(H, float(self.ctx.alpha), dim=0))
+
+    def _archive_H(self) -> torch.Tensor:
+        """Realised-front hypervolume of the archive under each of the ``J`` draws."""
+        n = int(self.X.shape[0])
+        if self._archive_H_cache is None or self._archive_H_cache[0] != n:
+            Y = torch.stack([self.outcomes(self.X[i]) for i in range(n)], dim=1)   # J x n x M
+            H = torch.tensor([hypervolume_general(Y[j], self.ctx.ref_point) for j in range(Y.shape[0])],
+                             dtype=Y.dtype)
+            self._archive_H_cache = (n, Y, H)
+        return self._archive_H_cache[1], self._archive_H_cache[2]
+
+    def _pathwise_scalar_fitness(self, x: torch.Tensor) -> float:
+        Yarc, H0 = self._archive_H()
+        Yx = self.outcomes(x)                                                    # J x M
+        Y = torch.cat([Yarc, Yx.unsqueeze(1)], dim=1)                            # J x (n+1) x M
+        H1 = torch.tensor([hypervolume_general(Y[j], self.ctx.ref_point) for j in range(Y.shape[0])],
+                          dtype=Y.dtype)
+        return self._risk(H1) - self._risk(H0)
+
+    def _pathwise_vector_fitness(self, x: torch.Tensor) -> torch.Tensor:
+        """Per-objective summary of the outcome law: the mean, or the lower alpha-quantile
+        (a marginal summary; it need not be a realisable point)."""
+        Y = self.outcomes(x)
+        if str(self.cfg.ZO_RISK) == "mean":
+            return Y.mean(dim=0)
+        idx = lower_quantile_index(int(Y.shape[0]), float(self.ctx.alpha))
+        return torch.sort(Y, dim=0).values[idx]
+
     def scalar_fitness(self, x: torch.Tensor,
                        archive_cache: Dict[str, torch.Tensor] | None = None
                        ) -> float:
-        """Expected path-wise HVI of ``x``'s SMC measure vs. the archive."""
+        """Marginal gain of ``x`` against the archive under the configured signal."""
         key = self._key(x)
         if key in self._scalar_fitness:
             return self._scalar_fitness[key]
+        if str(self.cfg.ZO_SIGNAL) in ("pathwise", "nominal"):
+            fit = self._pathwise_scalar_fitness(x)
+            self._scalar_fitness[key] = fit
+            return fit
         m = self.measure(x)
         cache = archive_cache if archive_cache is not None \
             else self._archive_paths()
@@ -115,7 +184,9 @@ class ZerothOrderOptimizer(ABC):
         return fit
 
     def vector_fitness(self, x: torch.Tensor) -> torch.Tensor:
-        """Robust summary vector ``E_{Pi_x}[z]`` (maximisation)."""
+        """Robust summary vector (maximisation)."""
+        if str(self.cfg.ZO_SIGNAL) in ("pathwise", "nominal"):
+            return self._pathwise_vector_fitness(x)
         m = self.measure(x)
         return (m["reps"] * m["weights"].unsqueeze(-1)).sum(dim=0)
 

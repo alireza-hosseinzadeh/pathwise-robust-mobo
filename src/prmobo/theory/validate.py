@@ -48,7 +48,6 @@ from typing import Dict, List
 
 import numpy as np
 
-from ..provenance import environment_metadata
 from .bound import beta_t, hv_lipschitz, info_gain_error_budget
 from .np_gp import IndependentGPs
 from .submodular import (
@@ -385,7 +384,6 @@ def run_validation(backend, cfg: ValidationConfig) -> Dict:
               f"{hf:.3f} of (seed, t)")
 
     results["runtime_sec"] = time.time() - t0
-    results["environment"] = environment_metadata()
     json_path = out_dir / f"bound_validation_{backend.name}.json"
     json_path.write_text(json.dumps(results, indent=1))
     print(f"[bound-validation] wrote {json_path}")

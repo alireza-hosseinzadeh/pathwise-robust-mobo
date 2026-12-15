@@ -1,0 +1,876 @@
+{
+ "version": "2.11.0",
+ "seeds": 20,
+ "iterations": 50,
+ "problems": {
+  "dtlz1_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -400.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz2_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz3_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -10000.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz4c_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz5_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -10.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz7_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": null,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "c2dtlz2_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -1.1,
+   "constrained": true,
+   "added": "2.10.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "polygon_m5": {
+   "M": 5,
+   "d": 2,
+   "std": 0.15,
+   "ref": null,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 2,
+   "regime": "r < M",
+   "rank_case": "r < M - 1"
+  },
+  "re61n": {
+   "M": 6,
+   "d": 3,
+   "std": [
+    0.022,
+    0.0045,
+    0.0045
+   ],
+   "ref": null,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 3,
+   "regime": "r < M",
+   "rank_case": "r < M - 1"
+  },
+  "dtlz1_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -400.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz2_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz3_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -10000.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz4c_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz5_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -10.0,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "dtlz7_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": null,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "c2dtlz2_m8": {
+   "M": 8,
+   "d": 12,
+   "std": 0.05,
+   "ref": -1.1,
+   "constrained": true,
+   "added": "2.10.0",
+   "noise_rank": 8,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "polygon_m8": {
+   "M": 8,
+   "d": 2,
+   "std": 0.15,
+   "ref": null,
+   "constrained": false,
+   "added": "2.10.0",
+   "noise_rank": 2,
+   "regime": "r < M",
+   "rank_case": "r < M - 1"
+  },
+  "re91n": {
+   "M": 9,
+   "d": 7,
+   "std": [
+    0.05,
+    0.045,
+    0.05,
+    0.05,
+    0.0875,
+    0.04,
+    0.04
+   ],
+   "ref": null,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 7,
+   "regime": "r < M",
+   "rank_case": "r < M - 1"
+  },
+  "polygon_m10": {
+   "M": 10,
+   "d": 2,
+   "std": 0.15,
+   "ref": null,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 2,
+   "regime": "r < M",
+   "rank_case": "r < M - 1"
+  },
+  "dtlz2_m10": {
+   "M": 10,
+   "d": 14,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 10,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "invdtlz1_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -400.0,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "cvxdtlz2_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "sdtlz2_m5": {
+   "M": 5,
+   "d": 9,
+   "std": 0.05,
+   "ref": [
+    -1.4,
+    -2.8,
+    -5.6,
+    -11.2,
+    -22.4
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "invdtlz1_m10": {
+   "M": 10,
+   "d": 14,
+   "std": 0.05,
+   "ref": -400.0,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 10,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "cvxdtlz2_m10": {
+   "M": 10,
+   "d": 14,
+   "std": 0.05,
+   "ref": -1.4,
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 10,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "sdtlz2_m10": {
+   "M": 10,
+   "d": 14,
+   "std": 0.05,
+   "ref": [
+    -1.4,
+    -2.8,
+    -5.6,
+    -11.2,
+    -22.4,
+    -44.8,
+    -89.6,
+    -179.2,
+    -358.4,
+    -716.8
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 10,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg1_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg2_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg3_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg4_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg5_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg6_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg7_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg8_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  },
+  "wfg9_m5": {
+   "M": 5,
+   "d": 8,
+   "std": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8
+   ],
+   "ref": [
+    -3.0,
+    -5.0,
+    -7.0,
+    -9.0,
+    -11.0
+   ],
+   "constrained": false,
+   "added": "2.11.0",
+   "noise_rank": 5,
+   "regime": "r >= M",
+   "rank_case": "r >= M"
+  }
+ },
+ "ablation_problems": [
+  "dtlz2_m5",
+  "dtlz2_m8",
+  "dtlz4c_m5",
+  "dtlz7_m5",
+  "polygon_m5",
+  "polygon_m8",
+  "re61n",
+  "c2dtlz2_m5",
+  "re91n",
+  "polygon_m10",
+  "dtlz2_m10",
+  "invdtlz1_m5",
+  "cvxdtlz2_m5",
+  "sdtlz2_m5"
+ ],
+ "regime_problems": [
+  "dtlz2_m5",
+  "dtlz2_m8",
+  "dtlz2_m10"
+ ],
+ "rescore_problems": [
+  "dtlz2_m5",
+  "dtlz2_m8",
+  "dtlz4c_m5",
+  "dtlz7_m5",
+  "polygon_m5",
+  "polygon_m8",
+  "re61n",
+  "c2dtlz2_m5",
+  "invdtlz1_m5",
+  "cvxdtlz2_m5",
+  "sdtlz2_m5"
+ ],
+ "variant_base": "dtlz2_m5",
+ "variant_methods": "field",
+ "field": [
+  "pshi_jcvar",
+  "pshi_jvar",
+  "pshi_cvar",
+  "pshi_mvar",
+  "pshi_e",
+  "pshi_union",
+  "mars",
+  "mars_multi",
+  "mars_hv_multi",
+  "qnehvi_nominal",
+  "expectation_nehvi",
+  "worstcase_nehvi",
+  "ivar_nehvi",
+  "qnparego_nominal",
+  "exp_qnparego",
+  "sparego",
+  "rmobo_iu",
+  "ergo2_mv",
+  "ergo_mv",
+  "mv_parego",
+  "bbox_inatsu",
+  "path_ehvi",
+  "random",
+  "nsga2",
+  "cma_es",
+  "diff_evolution",
+  "mars_ts",
+  "mars_ucb",
+  "nehvi_1path",
+  "nsga2_nominal",
+  "ergo2_ehvi",
+  "sparego_norm",
+  "rmobo_iu_al",
+  "bbox_inatsu_mm",
+  "mars_multi_norm",
+  "path_ehvi_cs",
+  "mars_ucb_chv",
+  "mars_ts_path",
+  "expectation_nehvi_1path_crn",
+  "mvar_nehvi_1path_crn"
+ ],
+ "not_in_field": {
+  "mvar_nehvi": "exact MVaR-NEHVI: over the memory budget on every problem of the paper, and dropped beyond two objectives there (Daulton et al., 2022, App. D)",
+  "expectation_nehvi_1path": "replaced by expectation_nehvi_1path_crn in every table of the paper (v2.9.7)",
+  "mvar_nehvi_1path": "replaced by mvar_nehvi_1path_crn in every table of the paper (v2.9.7)"
+ },
+ "families": {
+  "main": 35,
+  "variants": 7,
+  "soft": 2,
+  "nw": 5,
+  "ablation": 84,
+  "common": 44,
+  "norm": 35,
+  "capped": 42,
+  "factor": 114,
+  "regime": 20
+ },
+ "probe": {
+  "file": "output/_gate/probe_many_summary.json",
+  "meta": {
+   "pairs": 1262,
+   "counts": {
+    "ok": 1151,
+    "TOO SLOW": 107,
+    "KILLED": 4
+   },
+   "complete": true,
+   "allow_incomplete": false,
+   "written": "2026-11-23T22:42:11"
+  },
+  "dropped": {
+   "pshi_dtlz1_m5": {
+    "path_ehvi": "probe of pshi_dtlz1_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz1_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz3_m5": {
+    "path_ehvi": "probe of pshi_dtlz3_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz3_m5: TOO SLOW"
+   },
+   "pshi_dtlz4c_m5": {
+    "path_ehvi": "probe of pshi_dtlz4c_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz4c_m5: TOO SLOW"
+   },
+   "pshi_dtlz5_m5": {
+    "path_ehvi": "probe of pshi_dtlz5_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz5_m5: TOO SLOW"
+   },
+   "pshi_dtlz7_m5": {
+    "path_ehvi": "probe of pshi_dtlz7_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz7_m5: TOO SLOW"
+   },
+   "pshi_polygon_m5": {
+    "path_ehvi": "probe of pshi_polygon_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_polygon_m5: TOO SLOW"
+   },
+   "pshi_re61n": {
+    "path_ehvi": "probe of pshi_re61n: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_re61n: TOO SLOW"
+   },
+   "pshi_dtlz1_m8": {
+    "path_ehvi": "probe of pshi_dtlz1_m8: TOO SLOW",
+    "mars_multi_norm": "probe of pshi_dtlz1_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz1_m8: TOO SLOW"
+   },
+   "pshi_dtlz2_m8": {
+    "path_ehvi": "probe of pshi_dtlz2_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m8: TOO SLOW"
+   },
+   "pshi_dtlz3_m8": {
+    "path_ehvi": "probe of pshi_dtlz3_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz3_m8: TOO SLOW"
+   },
+   "pshi_dtlz4c_m8": {
+    "mars_multi": "probe of pshi_dtlz4c_m8: TOO SLOW",
+    "path_ehvi": "probe of pshi_dtlz4c_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz4c_m8: TOO SLOW"
+   },
+   "pshi_dtlz5_m8": {
+    "mars_hv_multi": "probe of pshi_dtlz5_m8: TOO SLOW",
+    "path_ehvi": "probe of pshi_dtlz5_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz5_m8: TOO SLOW"
+   },
+   "pshi_dtlz7_m8": {
+    "mars_multi": "probe of pshi_dtlz7_m8: TOO SLOW",
+    "mars_hv_multi": "probe of pshi_dtlz7_m8: TOO SLOW",
+    "path_ehvi": "probe of pshi_dtlz7_m8: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz7_m8: TOO SLOW"
+   },
+   "pshi_c2dtlz2_m8": {
+    "rmobo_iu_al": "probe of pshi_c2dtlz2_m8: TOO SLOW"
+   },
+   "pshi_polygon_m8": {
+    "path_ehvi": "probe of pshi_polygon_m8: TOO SLOW",
+    "ergo2_ehvi": "probe of pshi_polygon_m8: KILLED",
+    "path_ehvi_cs": "probe of pshi_polygon_m8: TOO SLOW"
+   },
+   "pshi_re91n": {
+    "path_ehvi": "probe of pshi_re91n: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_re91n: TOO SLOW"
+   },
+   "pshi_polygon_m10": {
+    "mars": "probe of pshi_polygon_m10: TOO SLOW",
+    "mars_multi": "probe of pshi_polygon_m10: TOO SLOW",
+    "path_ehvi": "probe of pshi_polygon_m10: TOO SLOW",
+    "ergo2_ehvi": "probe of pshi_polygon_m10: KILLED",
+    "mars_multi_norm": "probe of pshi_polygon_m10: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_polygon_m10: TOO SLOW"
+   },
+   "pshi_dtlz2_m10": {
+    "path_ehvi": "probe of pshi_dtlz2_m10: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m10: TOO SLOW"
+   },
+   "pshi_invdtlz1_m5": {
+    "path_ehvi": "probe of pshi_invdtlz1_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_invdtlz1_m5: TOO SLOW"
+   },
+   "pshi_cvxdtlz2_m5": {
+    "path_ehvi": "probe of pshi_cvxdtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_cvxdtlz2_m5: TOO SLOW"
+   },
+   "pshi_sdtlz2_m5": {
+    "mars_hv_multi": "probe of pshi_sdtlz2_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_sdtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_sdtlz2_m5: TOO SLOW"
+   },
+   "pshi_invdtlz1_m10": {
+    "mars_hv_multi": "probe of pshi_invdtlz1_m10: TOO SLOW",
+    "worstcase_nehvi": "probe of pshi_invdtlz1_m10: TOO SLOW",
+    "rmobo_iu": "probe of pshi_invdtlz1_m10: KILLED",
+    "ergo2_mv": "probe of pshi_invdtlz1_m10: TOO SLOW",
+    "path_ehvi": "probe of pshi_invdtlz1_m10: TOO SLOW",
+    "ergo2_ehvi": "probe of pshi_invdtlz1_m10: KILLED",
+    "mars_multi_norm": "probe of pshi_invdtlz1_m10: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_invdtlz1_m10: TOO SLOW"
+   },
+   "pshi_cvxdtlz2_m10": {
+    "mv_parego": "probe of pshi_cvxdtlz2_m10: TOO SLOW",
+    "path_ehvi": "probe of pshi_cvxdtlz2_m10: TOO SLOW",
+    "mars_multi_norm": "probe of pshi_cvxdtlz2_m10: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_cvxdtlz2_m10: TOO SLOW"
+   },
+   "pshi_sdtlz2_m10": {
+    "mv_parego": "probe of pshi_sdtlz2_m10: TOO SLOW",
+    "path_ehvi": "probe of pshi_sdtlz2_m10: TOO SLOW",
+    "ergo2_ehvi": "probe of pshi_sdtlz2_m10: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_sdtlz2_m10: TOO SLOW"
+   },
+   "pshi_wfg1_m5": {
+    "path_ehvi": "probe of pshi_wfg1_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg1_m5: TOO SLOW"
+   },
+   "pshi_wfg2_m5": {
+    "expectation_nehvi": "probe of pshi_wfg2_m5: TOO SLOW",
+    "rmobo_iu": "probe of pshi_wfg2_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg2_m5: TOO SLOW",
+    "rmobo_iu_al": "probe of pshi_wfg2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg2_m5: TOO SLOW"
+   },
+   "pshi_wfg3_m5": {
+    "mars_hv_multi": "probe of pshi_wfg3_m5: TOO SLOW",
+    "ergo_mv": "probe of pshi_wfg3_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg3_m5: TOO SLOW",
+    "mars_multi_norm": "probe of pshi_wfg3_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg3_m5: TOO SLOW"
+   },
+   "pshi_wfg4_m5": {
+    "ivar_nehvi": "probe of pshi_wfg4_m5: TOO SLOW",
+    "ergo2_mv": "probe of pshi_wfg4_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg4_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg4_m5: TOO SLOW"
+   },
+   "pshi_wfg5_m5": {
+    "path_ehvi": "probe of pshi_wfg5_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg5_m5: TOO SLOW"
+   },
+   "pshi_wfg6_m5": {
+    "mars_hv_multi": "probe of pshi_wfg6_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg6_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg6_m5: TOO SLOW"
+   },
+   "pshi_wfg7_m5": {
+    "mars_multi": "probe of pshi_wfg7_m5: TOO SLOW",
+    "mars_hv_multi": "probe of pshi_wfg7_m5: TOO SLOW",
+    "ergo_mv": "probe of pshi_wfg7_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg7_m5: TOO SLOW",
+    "rmobo_iu_al": "probe of pshi_wfg7_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg7_m5: TOO SLOW"
+   },
+   "pshi_wfg8_m5": {
+    "expectation_nehvi": "probe of pshi_wfg8_m5: TOO SLOW",
+    "worstcase_nehvi": "probe of pshi_wfg8_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg8_m5: TOO SLOW",
+    "mars_multi_norm": "probe of pshi_wfg8_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg8_m5: TOO SLOW"
+   },
+   "pshi_wfg9_m5": {
+    "mars_hv_multi": "probe of pshi_wfg9_m5: TOO SLOW",
+    "rmobo_iu": "probe of pshi_wfg9_m5: TOO SLOW",
+    "ergo2_mv": "probe of pshi_wfg9_m5: TOO SLOW",
+    "ergo_mv": "probe of pshi_wfg9_m5: TOO SLOW",
+    "path_ehvi": "probe of pshi_wfg9_m5: TOO SLOW",
+    "rmobo_iu_al": "probe of pshi_wfg9_m5: TOO SLOW",
+    "mars_multi_norm": "probe of pshi_wfg9_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_wfg9_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_noise2x": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_noise4x": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_a07": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_a08": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_corr": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_hetero": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_mul": {
+    "path_ehvi": "probe of pshi_dtlz2_m5: TOO SLOW",
+    "path_ehvi_cs": "probe of pshi_dtlz2_m5: TOO SLOW"
+   },
+   "pshi_dtlz2_m5_nw128": {
+    "worstcase_nehvi": "probe of pshi_dtlz2_m5_nw128: TOO SLOW"
+   }
+  }
+ }
+}

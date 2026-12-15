@@ -1,3 +1,48 @@
+> **v2.9.6 (October 2026): the stage-3 campaign, the three post-campaign experiments, the common-shock form on the whole suite (PSHI-J_cs) and its theory checks, and ERGO-II proper.**
+>
+> The campaign folder on CSF3 is kept current with overlays (`unzip -o` of an
+> overlay zip into the folder; nothing in `output/` is touched, and resuming is
+> by method name, so finished runs are never recomputed). This full package is
+> the same tree for a fresh install: unzip it, `bash scripts/bootstrap_env.sh`,
+> then `sbatch slurm/gate_pshi.slurm` before anything is submitted. The
+> generated configurations are included (`configs/pshi_*.json`, `abl_pshi_*.json`,
+> `reg_*.json`); the generators write them again, identically:
+> `make_pshi_configs.py --seeds 20 --iterations 50` (54), `make_ablation_configs.py`
+> (48), `make_regime_configs.py` (5), `make_capped_configs.py` (8),
+> `make_ablation_configs.py --all-problems --variants common` (54, v2.9.4; the
+> paper's analysis scripts are in `analysis/`).
+>
+> What v2.9.3 changes for the running campaign: the exact `mvar_nehvi` is dropped
+> everywhere (it exceeded the 32 GB of a four-core task before its first
+> iteration on every two-objective problem: 125 tasks, and it blocked every
+> method listed after it), and `sparego` is dropped from the nine
+> feasibility-weighted `_soft` configurations (the registry rejects it there; 180
+> failed method runs). Regenerating the configs and resubmitting therefore
+> re-runs nothing and goes on to the methods that were blocked.
+>
+> Day to day: `python scripts/campaign_status.py --stage --ablations --regime --capped --common`
+> prints one line per configuration and the resubmission and merge commands
+> still owed; exit code 0 means complete and merged. The last section of
+> `README_PSHI.md` has the commands for the three new experiments (the
+> controlled realizability test, PSHI-tau, the yardstick draw check) and the
+> realizability audit. Older notes below describe earlier versions and still
+> hold for the mechanics (arrays, merges, memory tiers).
+
+> **v2.4.0 — read `RECOVERY.md` first, then `docs/method_revision_notes.md`.**
+>
+> v2.4 adds the path-wise acquisition on GP sample paths (`path_ehvi`,
+> `path_cvar_hvi`, `path_ts`), the realised-front risk metrics, and a six-problem
+> pilot (`bash scripts/submit_pilot.sh`). Everything below about v2.3.0 still applies.
+>
+> This release fixes the three faults that spoiled the v2.2.1 campaign
+> (unattainable reference points, the Sobol dimension cap, and unbounded peak
+> memory with no memory request), plus a merge bug that mixed seven pairs of
+> configurations together. It also adds a six-stage validation gate, including
+> a probe that measures real per-iteration memory growth:
+> `scripts/submit_all.sh` will not submit until `bash scripts/run_pipeline.sh`
+> has passed. Your existing results stay usable — most of the damaged runs are
+> re-measured offline rather than recomputed.
+
 # prmobo on CSF3 — canonical 50-seed × 30-iteration experiments
 
 Everything needed to run the canonical experimental design on CSF3 (Slurm).
@@ -7,7 +52,7 @@ statistics. `make_paper_tables.py` then emits the paper's LaTeX tables.
 
 ## Why CPU arrays and not the GPU partition
 
-The `gpuA` partition is slower here for a structural reason, not a bug: this
+Your earlier `gpuA` runs were slow for a structural reason, not a bug: this
 pipeline is *sequential* Bayesian optimisation on GPs with ~30–40 training
 points and 4–5 Monte-Carlo samples. Tensors that small cannot amortise CUDA
 kernel-launch latency, so one A100 iteration is typically **slower** than two

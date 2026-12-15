@@ -17,6 +17,9 @@ evaluation cost from quadratic to linear in the number of iterations.
 
 from __future__ import annotations
 
+import math
+import warnings
+
 from typing import Dict, List, Tuple
 
 import numpy as np
@@ -167,7 +170,148 @@ def evaluate_design_collection(
         result["ehvr_risk_neutral"] = rn["ehvr_risk_neutral"]
         result["price_of_robustness"] = (
             rn["ehvr_risk_neutral"] - result["ehvr"])
+    if getattr(cfg, "EVAL_REALIZED_RISK", False):
+        result.update(realized_front_risk(X=X, ctx=ctx, cfg=cfg, seed=seed))
+    else:
+        result["ehvr_realized_mean"] = float("nan")
+        result["ehvr_realized_cvar"] = float("nan")
+        result["ehvr_realized_var"] = float("nan")
+        result["ehvr_joint_mvar_hv"] = float("nan")
+        result["ehvr_union_mvar_hv"] = float("nan")
+        result["ehvr_realized_mean_common"] = float("nan")
+        result["ehvr_realized_cvar_common"] = float("nan")
+        result["ehvr_realized_mean_factor"] = float("nan")
+        result["ehvr_realized_cvar_factor"] = float("nan")
     return result
+
+
+def realized_front_risk(
+    X: torch.Tensor,
+    ctx: ProblemContext,
+    cfg: Config,
+    seed: int,
+) -> Dict[str, float]:
+    """Risk measures of the realised-front hypervolume, from exact outcomes.
+
+    Draw ``J = EVAL_REALIZED_DRAWS`` joint realisations: realisation ``j``
+    implements every design at its ``j``-th exact perturbed outcome (the
+    per-design draws are independent pseudo-random streams, v2.9.8, as in
+    eq. ehvr-direct), takes the nondominated set of the resulting ``n``
+    outcome vectors and its exact hypervolume.  Returned are the mean over realisations (the direct
+    path-averaged robust hypervolume) and the lower-tail CVaR at level
+    ``ALPHA`` (the mean of the worst ``1 - alpha`` fraction).  Infeasible
+    outcomes are masked to the reference point by ``exact_noisy_outcomes``.
+    """
+    from ..hv.hypervolume import hypervolume_general
+
+    J = max(2, int(cfg.EVAL_REALIZED_DRAWS))
+    n = int(X.shape[0])
+    if n == 0:
+        return {"ehvr_realized_mean": 0.0, "ehvr_realized_cvar": 0.0, "ehvr_realized_var": 0.0,
+                "ehvr_joint_mvar_hv": 0.0, "ehvr_union_mvar_hv": 0.0,
+                "ehvr_realized_mean_common": 0.0, "ehvr_realized_cvar_common": 0.0,
+                "ehvr_realized_mean_factor": 0.0, "ehvr_realized_cvar_factor": 0.0}
+    outcomes = []
+    for i in range(n):
+        # v2.9.8: pseudo-random draws, one stream per design. Up to v2.9.7 design i
+        # took the scrambled Sobol sequence of seed + 1000 i, and such sequences are
+        # strongly correlated draw for draw across seeds (|rho| about 0.6 to 0.7 per
+        # coordinate, random sign), so the "independent" yardstick was a mixed coupling.
+        Y = ctx.exact_noisy_outcomes(
+            x=X[i], n_noise=J, seed=seed + 1000 * i, base="pseudo",
+        ).detach()
+        outcomes.append(Y[:J])
+    Yall = torch.stack(outcomes, dim=1)                  # J x n x M
+    hv = torch.tensor([hypervolume_general(Yall[j], ctx.ref_point)
+                       for j in range(int(Yall.shape[0]))],
+                      dtype=Yall.dtype)
+    from ..hv.scalarization import cvar_lower as _cvar, var_lower as _var
+    out = {"ehvr_realized_mean": float(hv.mean()),
+           "ehvr_realized_cvar": float(_cvar(hv, float(ctx.alpha), dim=0)),
+           "ehvr_realized_var": float(_var(hv, float(ctx.alpha), dim=0))}
+    if bool(getattr(cfg, "EVAL_REALIZED_COMMON", True)):
+        # Common-shock model: realisation j applies the SAME draw to every
+        # design. exact_noisy_outcomes with one seed gives design i its j-th
+        # draw; using seed 0 for all designs makes the j-th draw shared.
+        common = torch.stack([ctx.exact_noisy_outcomes(x=X[i], n_noise=J, seed=seed).detach()[:J]
+                              for i in range(n)], dim=1)                          # J x n x M
+        hv_c = torch.tensor([hypervolume_general(common[j], ctx.ref_point) for j in range(J)],
+                            dtype=common.dtype)
+        out["ehvr_realized_mean_common"] = float(hv_c.mean())
+        out["ehvr_realized_cvar_common"] = float(_cvar(hv_c, float(ctx.alpha), dim=0))
+    share = getattr(cfg, "EVAL_FACTOR_SHARE", None)
+    if share is not None:
+        # The shared-factor model (v2.9.8): realisation j mixes the shared draw of
+        # ``seed`` with design i's own draw of ``seed + 1000 i``, the draws of the
+        # two yardsticks above, so share 0 and 1 reproduce them draw for draw.
+        fac = torch.stack([ctx.exact_noisy_outcomes_factor(x=X[i], n_noise=J, seed_shared=seed,
+                                                           seed_own=seed + 1000 * i, share=float(share)).detach()[:J]
+                           for i in range(n)], dim=1)                             # J x n x M
+        hv_f = torch.tensor([hypervolume_general(fac[j], ctx.ref_point) for j in range(J)], dtype=fac.dtype)
+        out["ehvr_realized_mean_factor"] = float(hv_f.mean())
+        out["ehvr_realized_cvar_factor"] = float(_cvar(hv_f, float(ctx.alpha), dim=0))
+    # Hypervolume of the MVaR set of the realised front (the joint, realisable
+    # MVaR): c_M E_w[ VaR_alpha( max_i s_w(y_i)^M ) ] by the radial theorem.
+    try:
+        from ..hv.scalarization import c_M, hv_scalarize, sample_directions, var_lower
+        L = int(getattr(cfg, "EVAL_MVAR_DIRECTIONS", 256))
+        W = sample_directions(L, int(ctx.M), seed=seed + 11, dtype=Yall.dtype, device=Yall.device)
+        ref = ctx.ref_point.to(Yall)
+        # v2.11.0 (EVAL_MVAR_NORMALIZE): rescale y - r by s_m, the largest realised value
+        # above r in objective m. Both yardsticks are hypervolumes of sets that map onto
+        # each other under the rescaling, so they scale by prod_m s_m exactly; only the
+        # Monte Carlo error of the direction average changes.
+        Yr, refr, vol = Yall, ref, 1.0
+        if bool(getattr(cfg, "EVAL_MVAR_NORMALIZE", False)):
+            s = Yall.reshape(-1, Yall.shape[-1]).max(dim=0).values - ref
+            s = torch.where(s > 0, s, torch.ones_like(s))
+            Yr, refr, vol = (Yall - ref) / s, torch.zeros_like(ref), float(s.prod())
+        Smax = hv_scalarize(Yr, refr, W).max(dim=1).values                              # J x L
+        out["ehvr_joint_mvar_hv"] = vol * float(c_M(int(ctx.M)) * var_lower(Smax, float(ctx.alpha), dim=0).mean())
+        # The yardstick of Daulton et al. (2022): hypervolume of the UNION of the
+        # per-design MVaR sets. Exact construction for M = 2; the radial identity
+        # (c_M E_w[max_i VaR_alpha(s_w(y_i)^M)]) for any M.
+        if int(ctx.M) == 2:
+            out["ehvr_union_mvar_hv"] = union_mvar_hv_exact_2d(Yall, ref, float(ctx.alpha))
+        else:
+            Sd = hv_scalarize(Yr, refr, W)                                              # J x n x L
+            out["ehvr_union_mvar_hv"] = vol * float(c_M(int(ctx.M)) * var_lower(Sd, float(ctx.alpha), dim=0).max(dim=0).values.mean())
+    except Exception as err:  # noqa: BLE001
+        # Recorded as NaN rather than aborting the run, but never silently:
+        # the gate rejects NaN metric columns, and the warning names the cause.
+        warnings.warn(f"MVaR-type metrics could not be computed: {err!r}", RuntimeWarning)
+        out["ehvr_joint_mvar_hv"] = float("nan")
+        out["ehvr_union_mvar_hv"] = float("nan")
+    return out
+
+
+def mvar_boundary_2d(Y: torch.Tensor, alpha: float) -> torch.Tensor:
+    """Pareto boundary of the MVaR_alpha set of a 2-D sample ``Y`` (n x 2).
+
+    ``z`` is in the set iff at least ``alpha * n`` sample points dominate it.
+    Sort by y1 descending; for the j-th threshold the points with y1 >= z1
+    are the first j, and z2 is the k-th largest y2 among them, k = ceil(alpha n).
+    O(n^2 log k) with the prefix top-k below; ``n`` is the number of exact
+    realisations (256 by default), so this costs milliseconds per design.
+    Returns the boundary points including dominated ones; the hypervolume
+    routine discards those.
+    """
+    from ..hv.scalarization import tail_size
+    n = int(Y.shape[0]); k = int(math.ceil(n - tail_size(n, alpha)))   # ceil(alpha n), rounding-safe
+    order = torch.argsort(Y[:, 0], descending=True)
+    y1, y2 = Y[order, 0], Y[order, 1]
+    pts = []
+    for j in range(k, n + 1):
+        z2 = torch.topk(y2[:j], k).values[-1]                    # k-th largest of the first j
+        pts.append(torch.stack([y1[j - 1], z2]))
+    return torch.stack(pts)
+
+
+def union_mvar_hv_exact_2d(Yall: torch.Tensor, ref: torch.Tensor, alpha: float) -> float:
+    """``Yall``: J x n x 2 exact outcomes. HV of the union of per-design MVaR sets."""
+    from ..hv.hypervolume import hypervolume_general
+    B = torch.cat([mvar_boundary_2d(Yall[:, i, :], alpha) for i in range(int(Yall.shape[1]))], dim=0)
+    return hypervolume_general(B, ref)
 
 
 def risk_neutral_ehvr(

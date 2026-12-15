@@ -1,6 +1,7 @@
 """General M-dimensional hypervolume and hypervolume-improvement utilities.
 
-Exact hypervolume of detached fronts uses BoTorch's ``DominatedPartitioning``.
+Exact hypervolume of detached fronts uses BoTorch's ``DominatedPartitioning`` up
+to four objectives and moocore from five on (see ``hv_backend``).
 Differentiable candidate-side HVI against a fixed historical front uses the
 qEHVI-style inclusion--exclusion-free box decomposition of the non-dominated
 region (``NondominatedPartitioning``): for cells ``[l_k, u_k]``,
@@ -12,6 +13,7 @@ which is exact for q = 1 and differentiable in ``z``.
 
 from __future__ import annotations
 
+import os
 from typing import Tuple
 
 import numpy as np
@@ -43,11 +45,47 @@ def nondominated_front_detached(
     return P[is_non_dominated(P)]
 
 
+# Exact hypervolume backend (v2.10.0, many objectives). Up to four objectives the
+# value is BoTorch's DominatedPartitioning, as in every campaign up to v2.9.8, so
+# those numbers reproduce bit for bit. From five objectives on the box
+# decomposition grows too fast for the evaluator (about 0.1 s for 56 points at
+# M = 5 and infeasible at M = 8), and the value comes from moocore's exact
+# algorithms (Fonseca et al.; Guerreiro and Fonseca; the WFG/HV4D+ codes), which
+# agree with the partitioning to rounding (tests/test_many.py). PRMOBO_HV_BACKEND
+# = "botorch" or "moocore" forces one backend (tests and checks only).
+MOOCORE_MIN_OBJECTIVES = 5
+_MOOCORE = None
+
+
+def _moocore():
+    global _MOOCORE
+    if _MOOCORE is None:
+        try:
+            import moocore  # noqa: PLC0415
+        except ImportError as err:  # pragma: no cover - depends on the environment
+            raise ImportError(
+                "the exact hypervolume with five or more objectives needs moocore: "
+                "pip install moocore (see README_MANY.md)") from err
+        _MOOCORE = moocore
+    return _MOOCORE
+
+
+def hv_backend(num_objectives: int) -> str:
+    """The backend :func:`hypervolume_general` uses for ``num_objectives`` objectives."""
+    forced = os.environ.get("PRMOBO_HV_BACKEND", "").strip().lower()
+    if forced in ("botorch", "moocore"):
+        return forced
+    return "moocore" if int(num_objectives) >= MOOCORE_MIN_OBJECTIVES else "botorch"
+
+
 def hypervolume_general(points: torch.Tensor, ref_point: torch.Tensor) -> float:
     """Exact hypervolume of a finite set (detached; evaluation only)."""
     front = nondominated_front_detached(points, ref_point)
     if front.numel() == 0:
         return 0.0
+    if hv_backend(int(front.shape[-1])) == "moocore":
+        ref = ref_point.detach().to(front).cpu().numpy().astype(np.float64)
+        return float(_moocore().hypervolume(front.cpu().numpy().astype(np.float64), ref=ref, maximise=True))
     partitioning = DominatedPartitioning(ref_point=ref_point.to(front), Y=front)
     return float(partitioning.compute_hypervolume().detach().cpu().item())
 
@@ -96,6 +134,7 @@ def batched_hvi_against_cells(
     lower_cells: torch.Tensor,
     upper_cells: torch.Tensor,
     cell_mask: torch.Tensor,
+    max_elements: int | None = None,
 ) -> torch.Tensor:
     """HVI of candidates against many cached decompositions in one op.
 
@@ -108,6 +147,13 @@ def batched_hvi_against_cells(
         ``R x C x M`` padded, detached cell bounds for ``R`` cached fronts.
     cell_mask:
         ``R x C`` validity mask for padded cells.
+    max_elements:
+        Optional cap on the elements materialised by the broadcast.  The sum
+        over cells is exact and separable, so when the full ``... x R x L x C
+        x M`` tensor would exceed the cap the cells are processed in slices
+        and the partial sums accumulated.  The returned values are identical
+        either way -- only the peak allocation changes.  ``None`` disables
+        chunking (the historical behaviour).
 
     Returns
     -------
@@ -118,14 +164,39 @@ def batched_hvi_against_cells(
     upper = upper_cells.to(candidate_points)
     mask = cell_mask.to(candidate_points)
     lead = candidate_points.shape[:-2]
-    lower = lower.view(*([1] * len(lead)), *lower.shape).unsqueeze(-3)
-    upper = upper.view(*([1] * len(lead)), *upper.shape).unsqueeze(-3)
-    mask = mask.view(*([1] * len(lead)), mask.shape[0], 1, mask.shape[1])
+    n_lead = len(lead)
+    lower = lower.view(*([1] * n_lead), *lower.shape).unsqueeze(-3)
+    upper = upper.view(*([1] * n_lead), *upper.shape).unsqueeze(-3)
+    mask = mask.view(*([1] * n_lead), mask.shape[0], 1, mask.shape[1])
 
-    clipped_upper = torch.minimum(z, upper)               # ... x R x L x C x M
-    edges = (clipped_upper - lower).clamp_min(0.0)
-    volumes = edges.prod(dim=-1) * mask                   # ... x R x L x C
-    return volumes.sum(dim=-1)                            # ... x R x L
+    n_cells = int(lower.shape[-2])
+    # Elements materialised per cell of the broadcast: the leading batch
+    # shape x R x L x M.  The full tensor is this times C, so a cap of
+    # max_elements allows max_elements // per_cell cells per slice.
+    per_cell = int(lower.shape[-1])                      # M
+    per_cell *= int(lower.shape[n_lead])                 # R
+    per_cell *= int(candidate_points.shape[-2])          # L
+    for s in lead:
+        per_cell *= int(s)
+
+    chunk = n_cells
+    if max_elements is not None and n_cells > 0:
+        chunk = max(1, min(n_cells, int(max_elements) // max(1, per_cell)))
+
+    if chunk >= n_cells:
+        clipped_upper = torch.minimum(z, upper)           # ... x R x L x C x M
+        edges = (clipped_upper - lower).clamp_min(0.0)
+        volumes = edges.prod(dim=-1) * mask               # ... x R x L x C
+        return volumes.sum(dim=-1)                        # ... x R x L
+
+    out = None
+    for lo in range(0, n_cells, chunk):
+        hi = min(lo + chunk, n_cells)
+        clipped_upper = torch.minimum(z, upper[..., lo:hi, :])
+        edges = (clipped_upper - lower[..., lo:hi, :]).clamp_min(0.0)
+        part = (edges.prod(dim=-1) * mask[..., lo:hi]).sum(dim=-1)
+        out = part if out is None else out + part
+    return out
 
 
 def front_state_key(front: torch.Tensor, decimals: int

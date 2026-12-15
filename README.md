@@ -1,237 +1,140 @@
-# prmobo — Path-wise Robust Multi-Objective Bayesian Optimization
+# pathwise-robust-mobo
 
-Reference implementation for
+Code, run configurations, per-seed results and analysis scripts for the paper
 
-> **Path-wise Robust Multi-Objective Bayesian Optimization under Input
-> Noise: Survival-Contour Representatives and Path-Averaged Hypervolume.**
+> **Probabilistic Robust Multi-Objective Bayesian Optimization via Path-wise Risk Measures of the Realized Front**
+> Alireza Hosseinzadeh, Mauricio A. Álvarez and Richard Allmendinger, The University of Manchester.
 
-The package provides the Rep-EHVI acquisition with survival-contour
-representative measures and IFT-based gradients, the path-averaged robust
-hypervolume (EHVR) evaluation protocol, the SMC contour sampler, the
-(Sparse)RADR direction machinery, a registry of 18 optimisation methods, a
-paired benchmarking protocol with shared initial conditions, and a two-level
-bias–variance analysis.
+The package is called `prmobo`. It implements the PSHI family of acquisition functions (PSHI-J is
+the main method), the comparators of the paper, the benchmark problems with input noise, and the
+evaluation of every final collection on the path-wise risk measures and on the union-MVaR
+hypervolume. This release is version 2.11.2.
 
-**v2.0.0 capabilities** (all composable, all preserving the differentiable
-IFT/CG gradient path; q = 1 + masking + independent defaults reproduce the
-v1.2.1 archives byte-for-byte):
+## What is in the repository
 
-| axis | options |
-|------|---------|
-| batch size | `BATCH_SIZE = q ≥ 1` — exact sequential greedy with pending-point conditioning (`benchmark/loop.py`) |
-| constraints | `CONSTRAINT_HANDLING = "masking"` (all methods) or `"feasibility_weighted"` — differentiable soft masking / native BoTorch constraints (`acquisitions/feasibility.py`) |
-| surrogate | `SURROGATE_TYPE = "independent"` \| `"icm"` \| `"pca_lmc"` (`surrogates_multioutput.py`) |
-
-**New in v2.1.0 — the submodular lower bound.** EHVR is a monotone
-submodular set function (each coupled-path front is a coverage function),
-so greedy Rep-EHVI carries a non-asymptotic curvature-dependent floor with
-a GP information-gain error budget (paper, Sec. "A non-asymptotic lower
-bound from submodularity" + online supplement). `src/prmobo/theory/`
-implements the exact set function, curvature, constants, and a torch-free
-numpy GP backend; `scripts/run_bound_validation.py` runs the three-layer
-BV-1/2/3 validation protocol and reproduces the supplement figure:
-
-```bash
-# no torch required (numpy backend):
-python scripts/run_bound_validation.py --backend numpy --problem toy \
-    --iterations 40 --seeds 8 --k-eval 128 --ground-set 101
-# exact benchmark problems/perturbations (full env):
-python scripts/run_bound_validation.py --backend prmobo --problem toy \
-    --config configs/canonical_toy.json
-python -m pytest tests/test_theory_bound.py -q   # 12 tests
-```
+| folder or file | contents |
+| --- | --- |
+| `src/prmobo/` | the package: acquisitions, surrogates, problems, hypervolume and the benchmark loop |
+| `configs/` | the configurations of the runs: those of the paper's third campaign (`pshi_*`, `abl_pshi_*`, `clamp_*`, `het_*`, `reg_*`, `pilot_factor_*`), those of the many-objective study, and the base configurations they are made from (842 files). `results/README.md` names the ten from an earlier campaign that are not here |
+| `output/shared_initial_conditions/` | the shared initial designs of every problem, so that all methods start from the same evaluated designs |
+| `results/` | the per-seed result summaries of the paper's runs, as four archives (see `results/README.md`) |
+| `analysis/` | the scripts that compute every table and quoted number of the experiments from those summaries |
+| `figure_code/` | the script that draws the figures of the paper and the supplement, with its data |
+| `scripts/` | running, merging, re-scoring and reporting, and the generators of the configurations |
+| `slurm/` | the job scripts used on the CSF3 cluster of the University of Manchester |
+| `tests/` | the test suite of the package |
+| `prototype_numpy/` | the NumPy prototype used for the clairvoyant diagnostics of the supplement |
+| `docs/METHODS.md` | every method name, switch, noise law and evaluation column |
+| `README_PSHI.md`, `README_CSF3.md`, `RUN_COMMANDS.txt` | how the campaigns of the paper were run on the cluster |
+| `README_MANY.md`, `RUN_COMMANDS_MANY.txt`, `many_lists/`, `many_manifest.json` | the many-objective study |
+| `CHANGELOG.md` | the history of the package, including every defect found and how the affected runs were repeated |
 
 ## Installation
 
-```bash
-pip install -e ".[dev]"        # or: pip install -r requirements.txt
-pytest                          # 60 tests, ~1 min on CPU
-```
-
-Requires Python ≥ 3.10, PyTorch ≥ 2.0, BoTorch ≥ 0.12 (developed on
-torch 2.12.1 / botorch 0.18.1 / gpytorch 1.15.2).
-
-## Methods
-
-| name                | file                                            | idea |
-|---------------------|-------------------------------------------------|------|
-| `rep_ehvi`          | `acquisitions/rep_ehvi.py`                      | Path-averaged representative EHVI; survival-contour representatives with RADR directions, SparseRADR compression, IFT gradients (proposed method) |
-| `rep_ehvi_fixed`    | (registry override)                             | Ablation: fixed Sobol–Dirichlet directions instead of RADR |
-| `rep_ehvi_si`       | `acquisitions/support_intersection.py`          | **Support-intersection representatives**: Hausdorff-dimension argument ⇒ contour ∩ realisable support is a small finite set ⇒ solver-free differentiable soft-argmax over the cloud |
-| `dir_rep_ei`        | `acquisitions/directional.py`                   | **Directional improvement**: average Chebyshev improvement along (Sparse)RADR directions instead of hypervolume; no box decompositions |
-| `mars`              | `acquisitions/baselines.py`                     | MARS (Daulton et al., 2022): qLogNEI of VaR-of-Chebyshev-scalarisation — primary comparator |
-| `mars_ucb`          | `acquisitions/baselines.py`                     | MARS-UCB (`ch-var-ucb`): qUCB of the same VaR-of-Chebyshev objective |
-| `mars_ts`           | `acquisitions/baselines.py`                     | MARS-TS (`ref_ch-var-ts`): Thompson-style single-draw maximisation of the MARS objective |
-| `qnparego_nominal`  | `acquisitions/baselines.py`                     | qLogNParEGO on the nominal model (noise-blind scalarised comparator) |
-| `exp_qnparego`      | `acquisitions/baselines.py`                     | Exp-qNParEGO: qLogNParEGO on the input-noise expectation objective |
-| `expectation_nehvi` | `acquisitions/baselines.py`                     | qLogNEHVI on the input-noise expectation (Bayes-risk / RMOBO-IU style) |
-| `ivar_nehvi`        | `acquisitions/baselines.py`                     | qLogNEHVI on component-wise (independent) VaR |
-| `worstcase_nehvi`   | `acquisitions/baselines.py`                     | qLogNEHVI on the multi-output worst case |
-| `mvar_nehvi`        | `acquisitions/baselines.py`                     | qLogNEHVI on the expected MVaR point (tractable variant of Daulton et al.'s MVaR-NEHVI) |
-| `qnehvi_nominal`    | `acquisitions/baselines.py`                     | Nominal qLogNEHVI ignoring input noise |
-| `random`            | `acquisitions/baselines.py`                     | Scrambled-Sobol quasi-random |
-| `cma_es`            | `acquisitions/zeroth_order/cma_es.py`           | **Zeroth-order**: CMA-ES on the SMC path-wise robust fitness |
-| `diff_evolution`    | `acquisitions/zeroth_order/differential_evolution.py` | **Zeroth-order**: DE/rand/1/bin on the SMC fitness |
-| `nsga2`             | `acquisitions/zeroth_order/nsga2.py`            | **Zeroth-order**: steady-state NSGA-II on SMC robust summary vectors |
-
-The three zeroth-order methods are derivative-free and use the paper's SMC
-survival-contour sampler (`contours/smc.py`) as their robustness measure.
-
-**Benchmark problems**: the full `facebookresearch/robust_mobo`
-`experiment_v1` suite (Toy 1D, GMM M=2/3/4, Constrained Branin–Currin,
-Welded Beam, Disc Brake, Penicillin — settings verified verbatim against
-the upstream repository) **plus every instantiable multi-objective test
-function in the BoTorch catalogue** (BNH, CONSTR, SRN, OSY, MW7, C2-DTLZ2,
-ZDT1–3, DTLZ1–5/7, DH1–4, Branin–Currin, Vehicle Safety, Car Side Impact) —
-30 base problems, 92 configs under `configs/`.
-
-**Constrained problems** support two protocols. `"masking"` (default):
-infeasible realizations map to the reference point, so they carry zero
-hypervolume and enter the GP data as penalized observations; every method
-supported. `"feasibility_weighted"`: the differentiable relaxation — the GP
-is fit jointly on objectives + slacks and constraint-aware acquisitions
-soft-mask each posterior realization by its smooth feasibility probability
-(→ hard masking as `FEAS_TAU → 0`); supported for the Rep-EHVI family and
-the nominal qNEHVI/qNParEGO baselines (risk-measure comparators remain on
-the masking protocol, as in robust_mobo itself). EHVR evaluation is always
-the exact hard-masked truth in both protocols.
-
-## Quick start
+Python 3.10 or later. The campaigns ran on Python 3.11 with torch 2.8.0, BoTorch 0.18.1,
+GPyTorch 1.15.2 and linear_operator 0.6.1, and the many-objective study also uses moocore 0.3.2.
 
 ```bash
-# All methods, one problem, full report:
-python scripts/run_benchmark.py configs/benchmarks/toy_default.json
-
-# Smoke test (every method, 2 iterations, <1 min):
-bash scripts/run_smoke.sh
+python -m venv .venv
+source .venv/bin/activate            # on Windows: .venv\Scripts\activate
+pip install torch==2.8.0 -r requirements.txt
+pip install -e .
 ```
 
-### Shared initial conditions & per-method scripts
+On Linux, the torch wheel on PyPI includes the CUDA libraries. Nothing in this package needs a GPU,
+so the CPU build from PyTorch's own package index is a smaller alternative.
 
-Generate initial designs once; every method (and every separately launched
-per-method script) then starts from the identical evaluated designs — so all
-methods share the same iteration-0 EHVR by construction:
+## Quick check
 
 ```bash
-python scripts/generate_initial_conditions.py configs/benchmarks/toy_default.json --seeds 0 29
-python scripts/run_mars.py     configs/benchmarks/toy_default.json
-python scripts/run_rep_ehvi.py configs/benchmarks/toy_default.json
-python scripts/run_rep_ehvi_si.py configs/benchmarks/toy_default.json
-# ... one run_<method>.py per registered method
+python -m pytest tests -q
+python scripts/run_benchmark.py configs/smoke_pshi_toy.json
 ```
 
-(If you skip the generation step, the archive is created lazily at a
-deterministic default path, so independently launched scripts still share
-identical initial data.)
+The second command runs 25 methods for 2 seeds and 3 iterations on the one-dimensional ToyRobust
+problem, through the same loop as the campaigns.
 
-### Two-level bias–variance protocol
+## Reproducing the tables and numbers of the paper
 
-Several initial-design seeds × several algorithm-run seeds per init:
+The analysis needs only numpy, pandas and scipy, and no torch. From the repository root:
 
 ```bash
-python scripts/run_benchmark.py configs/benchmarks/toy_default.json \
-    --set N_INIT_SEEDS=10 --set N_RUN_SEEDS=5
+python analysis/reproduce_paper_numbers.py --work ../pshi_tables
 ```
 
-The report then includes, per method: grand mean with cluster-robust SE, the
-variance decomposition `Var = σ²_init + σ²_run` (ANOVA estimators), the
-initialisation share `ICC = σ²_init/(σ²_init+σ²_run)`, optional bias/MSE
-against a configured `ORACLE_EHVR`, and the relative bias vs
-`BASELINE_METHOD` with a cluster-robust one-sided paired t-test
-(`bias_variance_summary.csv`).
+The script unpacks the archives of `results/` into the given folder, puts every summary on one
+evaluator of the union-MVaR yardstick, adds the shared-factor results, and runs the analysis
+scripts. It writes the rows of every results table of the paper and the supplement as LaTeX, and
+`text_numbers.json`, which holds every number that the text quotes. The run takes a few minutes.
+With the LaTeX sources of the manuscript, `--paper paper_pshi.tex --supplement supplement_pshi.tex`
+also checks every quoted number against these outputs. The individual steps and scripts are
+described in `analysis/README.md`.
 
-### Post-hoc analysis of any output folder
+## Figures
 
 ```bash
-python scripts/analyze_results.py output/toy_default
+python figure_code/make_paper_figures.py
 ```
 
-recomputes all paired statistics (one-sided t + Wilcoxon, Holm-corrected
-iteration-wise tests, effect sizes, hitting times) and renders the
-comparison plots (trajectories with SE bands, final-EHVR/AUC boxes, paired-
-difference forest, significance-marked difference curves, attainment,
-hitting times, union-HV gap, bias–variance bars, timing) into
-`<folder>/analysis/`.
+This draws the nine data figures of the paper and the supplement into `figs/`. It reads
+`figure_code/data/`. Two of those files, `problem_method_means.csv` and `text_numbers.json`, are
+outputs of the analysis above. The other files come from `scripts/realizability_audit.py`,
+`scripts/direction_law_experiment.py` and `prototype_numpy/commutation_example.py`, and from the
+iteration records of the diagnostic runs shown in Figures S3 and S6.
 
-### Parallel execution on HPC
+## Running the experiments
 
-Initial-condition generation, the method runs, and the reporting are three
-decoupled stages precisely so they can be scheduled as independent (array)
-jobs; `scripts/hpc/slurm_example.sh` is a complete SLURM template.
+A configuration file names the problem, its noise law, the methods, the number of seeds and
+iterations, and the evaluation settings. A run executes every method of the configuration from the
+same initial designs, seed by seed:
 
-1. **Stage 1 — initial conditions** (once):
-   `python scripts/generate_initial_conditions.py CFG --seeds 0 29`
-2. **Stage 2 — method runs** (fully parallel): one job per method × seed
-   block. Each `run_<method>.py` job writes to its **own** folder
-   (`CONFIG_NAME` gets the method suffix automatically); slice seeds with
-   `--set SEED_OFFSET=$i --set N_SEEDS=1` (and, for the two-level design,
-   `--set RUN_SEED_OFFSET=$r --set N_RUN_SEEDS=1`). Checkpoints are written
-   atomically and jobs never share files, so any subset can run, fail, or be
-   resubmitted independently.
-3. **Stage 3 — reporting** (once): point the standalone analyzer at the
-   parent folder — `python scripts/analyze_results.py output/…_jobs` — and it
-   discovers all job subfolders, merges records on `(method, init, run)`
-   cells, and produces the paired statistics and comparison plots.
+```bash
+python scripts/run_benchmark.py configs/pshi_gmm2.json --set N_SEEDS=1
+```
 
-### Ablations from configuration only
+`--set KEY=VALUE` overrides any field of the configuration. The campaigns ran on a Slurm cluster
+with one array task per seed (`scripts/submit_one_config.sh`, `slurm/array_seed_cpu.slurm`), a
+merge job per configuration (`scripts/merge_seeds.py`), and a re-score of the final collections
+(`scripts/build_rescored_results.py`). `README_PSHI.md`, `README_CSF3.md` and `RUN_COMMANDS.txt`
+give the full sequence, including the checks that ran before each campaign. The job scripts in
+`slurm/` load the modules of CSF3, so their first lines need changing on another cluster.
 
-```jsonc
-"METHODS": ["mars", "rep_ehvi", "rep_ehvi_unroll"],
-"METHOD_OVERRIDES": {
-  "rep_ehvi_unroll": { "BASE_METHOD": "rep_ehvi", "GRAD_MODE": "unroll" }
+The configurations of the third campaign were generated by `scripts/make_pshi_configs.py`,
+`make_ablation_configs.py`, `make_capped_configs.py`, `make_regime_configs.py`,
+`make_v297_checks.py` and `make_factor_pilot_configs.py`. The ones used are in `configs/`.
+
+## The many-objective study
+
+The supplement describes a study on problems with five to ten objectives (`README_MANY.md`). It
+runs on CSF3 with the code of this release. Its 388 configurations are in `configs/` and listed by
+family in `many_lists/`, and its initial designs are in `output/shared_initial_conditions/`. Its
+per-seed summaries will be added to `results/` when the runs are complete.
+
+## Versions
+
+The paper's main experiments ran with prmobo 2.9.8. Versions 2.10.0 and 2.11.0 added the
+many-objective problems and settings. Each of these settings is off by default, and the test
+suite checks that the hypervolume path and the default qNEHVI of the paper's configurations are
+unchanged bit for bit. Version 2.11.2 is the code that runs the many-objective study: 2.11.1 plus
+two fixes that change no computed number (`CHANGELOG.md`).
+
+## License and citation
+
+The code is released under the MIT license (`LICENSE`). If you use it, please cite the paper.
+`CITATION.cff` holds the citation, and GitHub shows it under "Cite this repository".
+
+```bibtex
+@article{hosseinzadeh2026pathwise,
+  title   = {Probabilistic Robust Multi-Objective Bayesian Optimization via Path-wise Risk Measures of the Realized Front},
+  author  = {Hosseinzadeh, Alireza and {\'A}lvarez, Mauricio A. and Allmendinger, Richard},
+  journal = {European Journal of Operational Research},
+  note    = {Under review},
+  year    = {2026}
 }
 ```
 
-### Gradient verification
+## Acknowledgments
 
-```bash
-python scripts/check_gradients.py
-#  mode      cosine    rel.err  sign agree
-#  cg        ~1.00     small    1.00        <- exact IFT (default)
-#  neumann   ~0.99     small    1.00
-#  unroll    ~0.63     large    ...         <- legacy biased estimator
-```
-
-## Repository layout
-
-```
-src/prmobo/
-  config.py                    single dataclass config + CLI/JSON loading
-  problems.py                  problem contexts, perturbations, initial data
-  models.py                    GP surrogates (+ ICM / PCA-LMC ablations)
-  contours/                    survival machinery, solver, IFT, RADR,
-                               SparseRADR, support-intersection, SMC
-  hv/                          hypervolume, cached path decompositions, EHVR
-  theory/                      submodular bound: exact EHVR set function,
-                               curvature, GP info-gain constants, numpy
-                               backend, validation (v2.1.0)
-  acquisitions/                Rep-EHVI, SI, directional, baselines,
-                               zeroth_order/{cma_es,de,nsga2}, registry
-  benchmark/                   loop, evaluation (+caching), initial
-                               conditions, reporting, bias–variance
-  postprocessing/              plotting / GP-smoothing utilities
-scripts/                       run_benchmark, run_<method> (13x),
-                               generate_initial_conditions, analyze_results,
-                               check_gradients, make_plots
-configs/                       smoke / benchmarks / ablations
-tests/                         60 tests incl. FD gradient verification
-                               and the theory/bound suite
-docs/                          code guide (LaTeX/PDF)
-```
-
-## Reproducing the paper
-
-`configs/benchmarks/*.json` correspond to the experimental section;
-`configs/ablations/*.json` to the gradient-mode and component ablations. All
-randomness flows through explicit generators keyed by
-`(init_seed, run_seed, iteration)`; `resolved_config.json` is written next
-to every result set.
-
-## Running at scale on Slurm clusters (CSF3)
-
-`slurm/` and `scripts/submit_one_config.sh` implement per-seed job arrays
-with an automatic dependent merge job -- one command per config submits all
-50 seeds in parallel and reassembles the archive with full statistics when
-they finish. See `README_CSF3.md` and `RUN_COMMANDS.txt`. Configs are
-regenerated from the canonical spec table with `scripts/regen_configs.py`;
-problem-defining fields follow `facebookresearch/robust_mobo` verbatim.
+The authors gratefully acknowledge funding from UK Research and Innovation (UKRI) through the
+Economic and Social Research Council (ESRC), under the ESRC Centre for Doctoral Training in Data
+Analytics and Society, grant reference ES/P000401/1. The authors also thank Biopharm Services Ltd.

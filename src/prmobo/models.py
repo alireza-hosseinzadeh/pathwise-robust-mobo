@@ -57,8 +57,13 @@ def initialize_model(
     for i in range(train_y.shape[-1]):
         kwargs = {}
         if perturbation_set is not None:
+            # v2.9.7: optional clamp to the unit design box (cfg.PERTURBATION_CLAMP)
+            unit = None
+            if bool(getattr(cfg, "PERTURBATION_CLAMP", False)):
+                d = int(train_x.shape[-1])
+                unit = torch.stack([torch.zeros(d), torch.ones(d)]).to(train_x)
             kwargs["input_transform"] = InputPerturbation(
-                perturbation_set=perturbation_set
+                perturbation_set=perturbation_set, bounds=unit
             )
         models.append(
             SingleTaskGP(

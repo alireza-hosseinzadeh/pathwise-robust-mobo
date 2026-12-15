@@ -40,6 +40,7 @@ import gc
 import os
 import json
 import pickle
+import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
@@ -49,6 +50,7 @@ import torch
 from botorch.optim.optimize import optimize_acqf
 from botorch.utils.sampling import draw_sobol_samples
 
+from .. import __version__ as PRMOBO_VERSION
 from ..acquisitions import baselines
 from ..acquisitions.feasibility import (
     compute_slack_scale,
@@ -103,6 +105,33 @@ def _acq_grid(ctx: ProblemContext, cfg: Config, seed: int) -> torch.Tensor:
     ).to(**ctx.tkwargs)
 
 
+def _init_batch_limit(cfg: Config) -> int:
+    """Candidates scored per forward pass during optimize_acqf's warm start.
+
+    BoTorch's ``gen_batch_initial_conditions`` reads
+    ``options.get("init_batch_limit", options.get("batch_limit"))``, so with
+    ``batch_limit`` set the warm start already runs at ``OPT_BATCH_LIMIT``.
+    ``OPT_INIT_BATCH_LIMIT`` only decouples the two; ``0`` keeps them equal.
+    """
+    value = int(getattr(cfg, "OPT_INIT_BATCH_LIMIT", 0) or 0)
+    if value <= 0:
+        value = max(int(cfg.OPT_BATCH_LIMIT), 1)
+    return max(1, value)
+
+
+def peak_rss_gb() -> float:
+    """Peak resident set size of this process, in GiB (0.0 if unavailable)."""
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    except Exception:  # pragma: no cover - platform dependent
+        return 0.0
+    # Linux reports kibibytes; macOS reports bytes.
+    if sys.platform == "darwin":
+        return float(peak) / (1024.0 ** 3)
+    return float(peak) / (1024.0 ** 2)
+
+
 def optimize_acquisition_q1(acq, ctx: ProblemContext, cfg: Config, seed: int):
     """Acquisition maximization: exhaustive/Sobol grid search with
     optional multi-start L-BFGS refinement (``ACQ_OPT_METHOD`` in
@@ -137,6 +166,8 @@ def optimize_acquisition_q1(acq, ctx: ProblemContext, cfg: Config, seed: int):
                         raw_samples=cfg.OPT_RAW_SAMPLES,
                         batch_initial_conditions=grid[top].detach(),
                         options={"batch_limit": cfg.OPT_BATCH_LIMIT,
+                                 "init_batch_limit": _init_batch_limit(cfg),
+                                 "sample_around_best": bool(getattr(cfg, "OPT_SAMPLE_AROUND_BEST", False)),
                                  "maxiter": cfg.OPT_MAXITER},
                     )
                 v = float(val.detach().cpu().reshape(-1)[0].item())
@@ -157,6 +188,8 @@ def optimize_acquisition_q1(acq, ctx: ProblemContext, cfg: Config, seed: int):
                     num_restarts=cfg.OPT_NUM_RESTARTS,
                     raw_samples=cfg.OPT_RAW_SAMPLES,
                     options={"batch_limit": cfg.OPT_BATCH_LIMIT,
+                             "init_batch_limit": _init_batch_limit(cfg),
+                                 "sample_around_best": bool(getattr(cfg, "OPT_SAMPLE_AROUND_BEST", False)),
                              "maxiter": cfg.OPT_MAXITER},
                 )
             return cand.detach(), float(
@@ -212,6 +245,15 @@ def propose_greedy_batch(
         cand, acq_value = optimize_acquisition_q1(
             acq=acq, ctx=ctx, cfg=mcfg, seed=opt_seed + 17 * j,
         )
+        # v2.9.7: a two-stage method (rmobo_iu_al) may move the maximiser of
+        # its first-stage acquisition before it is evaluated.
+        relocate = getattr(acq, "relocate", None)
+        if callable(relocate):
+            moved = relocate(cand.detach().reshape(1, -1))
+            if getattr(acq, "last_relocated", False) and mcfg.VERBOSE_ITERATIONS:
+                print(f"  [relocate] {cand.reshape(-1).tolist()} -> {moved.reshape(-1).tolist()}",
+                      flush=True)
+            cand = moved.reshape(cand.shape).detach()
         pending.append(cand)
         del acq
     return torch.cat(pending, dim=0), acq_value
@@ -317,6 +359,16 @@ def run_one_method(
 
     ehvr_traj = [initial_eval["ehvr"]]
     ehvr_modes = [initial_eval["mode"]]
+    rss_traj = [peak_rss_gb()]
+    realized_mean_traj = [initial_eval.get("ehvr_realized_mean", float("nan"))]
+    realized_cvar_traj = [initial_eval.get("ehvr_realized_cvar", float("nan"))]
+    realized_var_traj = [initial_eval.get("ehvr_realized_var", float("nan"))]
+    joint_mvar_traj = [initial_eval.get("ehvr_joint_mvar_hv", float("nan"))]
+    union_mvar_traj = [initial_eval.get("ehvr_union_mvar_hv", float("nan"))]
+    common_mean_traj = [initial_eval.get("ehvr_realized_mean_common", float("nan"))]
+    common_cvar_traj = [initial_eval.get("ehvr_realized_cvar_common", float("nan"))]
+    factor_mean_traj = [initial_eval.get("ehvr_realized_mean_factor", float("nan"))]
+    factor_cvar_traj = [initial_eval.get("ehvr_realized_cvar_factor", float("nan"))]
     union_gap_traj = [initial_eval["union_hv_gap"]]
     violation_traj = [initial_eval["mean_contour_violation"]]
     active_reps_traj = [initial_eval["mean_active_representatives"]]
@@ -352,6 +404,21 @@ def run_one_method(
             acq_value_traj = list(_st["acq_value_traj"])
             algo_time_traj = list(_st["algo_time_traj"])
             eval_time_traj = list(_st["eval_time_traj"])
+            # Older run states (v2.2.1) carry no memory trajectory; pad so
+            # every trajectory in the record has the same length.
+            rss_traj = list(_st.get("rss_traj") or [0.0] * len(ehvr_traj))
+            realized_mean_traj = list(_st.get("realized_mean_traj")
+                                      or [float("nan")] * len(ehvr_traj))
+            realized_cvar_traj = list(_st.get("realized_cvar_traj")
+                                      or [float("nan")] * len(ehvr_traj))
+            realized_var_traj = list(_st.get("realized_var_traj") or [float("nan")] * len(ehvr_traj))
+            joint_mvar_traj = list(_st.get("joint_mvar_traj") or [float("nan")] * len(ehvr_traj))
+            union_mvar_traj = list(_st.get("union_mvar_traj") or [float("nan")] * len(ehvr_traj))
+            common_mean_traj = list(_st.get("common_mean_traj") or [float("nan")] * len(ehvr_traj))
+            common_cvar_traj = list(_st.get("common_cvar_traj") or [float("nan")] * len(ehvr_traj))
+            # v2.9.8: the factor yardstick; states written before v2.9.8 carry none.
+            factor_mean_traj = list(_st.get("factor_mean_traj") or [float("nan")] * len(ehvr_traj))
+            factor_cvar_traj = list(_st.get("factor_cvar_traj") or [float("nan")] * len(ehvr_traj))
             initial_evaluation_time = float(
                 _st.get("initial_evaluation_time",
                         initial_evaluation_time))
@@ -433,6 +500,22 @@ def run_one_method(
         union_gap_traj.append(ev["union_hv_gap"])
         violation_traj.append(ev["mean_contour_violation"])
         active_reps_traj.append(ev["mean_active_representatives"])
+        rss_traj.append(peak_rss_gb())
+        realized_mean_traj.append(ev.get("ehvr_realized_mean", float("nan")))
+        realized_cvar_traj.append(ev.get("ehvr_realized_cvar", float("nan")))
+        realized_var_traj.append(ev.get("ehvr_realized_var", float("nan")))
+        joint_mvar_traj.append(ev.get("ehvr_joint_mvar_hv", float("nan")))
+        union_mvar_traj.append(ev.get("ehvr_union_mvar_hv", float("nan")))
+        common_mean_traj.append(ev.get("ehvr_realized_mean_common", float("nan")))
+        common_cvar_traj.append(ev.get("ehvr_realized_cvar_common", float("nan")))
+        factor_mean_traj.append(ev.get("ehvr_realized_mean_factor", float("nan")))
+        factor_cvar_traj.append(ev.get("ehvr_realized_cvar_factor", float("nan")))
+        if getattr(mcfg, "LOG_PEAK_MEMORY", True) and (
+                mcfg.VERBOSE_ITERATIONS or iteration in (0, 1, 3, 7, 15, 31)
+                or iteration + 1 == mcfg.ITERATIONS):
+            print(f"  [{label} | iter {iteration + 1}/{mcfg.ITERATIONS}] "
+                  f"ehvr={ev['ehvr']:.4f} peak_rss={rss_traj[-1]:.2f}GiB "
+                  f"n_obs={int(X.shape[0])}", flush=True)
 
         if optimizer is None and getattr(mcfg, "ITER_CHECKPOINT",
                                          True):
@@ -452,6 +535,16 @@ def run_one_method(
                 "acq_value_traj": list(acq_value_traj),
                 "algo_time_traj": list(algo_time_traj),
                 "eval_time_traj": list(eval_time_traj),
+                "rss_traj": list(rss_traj),
+                "realized_mean_traj": list(realized_mean_traj),
+                "realized_cvar_traj": list(realized_cvar_traj),
+                "realized_var_traj": list(realized_var_traj),
+                "joint_mvar_traj": list(joint_mvar_traj),
+                "union_mvar_traj": list(union_mvar_traj),
+                "common_mean_traj": list(common_mean_traj),
+                "common_cvar_traj": list(common_cvar_traj),
+                "factor_mean_traj": list(factor_mean_traj),
+                "factor_cvar_traj": list(factor_cvar_traj),
                 "initial_evaluation_time": initial_evaluation_time,
             })
 
@@ -471,6 +564,10 @@ def run_one_method(
 
     result: Dict[str, object] = {
         "method": method,
+        # v2.9.8: the code version that produced the record; records written before
+        # v2.9.8 carry none. scripts/build_rescored_results.py uses it to decide which
+        # evaluator must reproduce the stored values.
+        "prmobo_version": PRMOBO_VERSION,
         "seed": 1000 * init_seed + run_seed,
         "init_seed": int(init_seed),
         "run_seed": int(run_seed),
@@ -483,6 +580,25 @@ def run_one_method(
         "acquisition_trajectory": acq_value_traj,
         "ehvr_trajectory": ehvr_traj,
         "ehvr_modes": ehvr_modes,
+        "peak_rss_trajectory": rss_traj,
+        "ehvr_realized_mean_trajectory": realized_mean_traj,
+        "ehvr_realized_cvar_trajectory": realized_cvar_traj,
+        "final_ehvr_realized_mean": realized_mean_traj[-1],
+        "final_ehvr_realized_cvar": realized_cvar_traj[-1],
+        "ehvr_realized_var_trajectory": realized_var_traj,
+        "ehvr_joint_mvar_hv_trajectory": joint_mvar_traj,
+        "final_ehvr_realized_var": realized_var_traj[-1],
+        "final_ehvr_joint_mvar_hv": joint_mvar_traj[-1],
+        "ehvr_union_mvar_hv_trajectory": union_mvar_traj,
+        "final_ehvr_union_mvar_hv": union_mvar_traj[-1],
+        "ehvr_realized_mean_common_trajectory": common_mean_traj,
+        "ehvr_realized_cvar_common_trajectory": common_cvar_traj,
+        "final_ehvr_realized_mean_common": common_mean_traj[-1],
+        "final_ehvr_realized_cvar_common": common_cvar_traj[-1],
+        "ehvr_realized_mean_factor_trajectory": factor_mean_traj,
+        "ehvr_realized_cvar_factor_trajectory": factor_cvar_traj,
+        "final_ehvr_realized_mean_factor": factor_mean_traj[-1],
+        "final_ehvr_realized_cvar_factor": factor_cvar_traj[-1],
         "union_hv_gap_trajectory": union_gap_traj,
         "contour_violation_trajectory": violation_traj,
         "active_representatives_trajectory": active_reps_traj,
@@ -588,6 +704,51 @@ def clear_run_state(cfg: Config, method: str, init_seed: int,
         pass
 
 
+def write_metric_health(results: Sequence[Dict[str, object]], cfg: Config,
+                        out: Path) -> Dict[str, object]:
+    """Record whether the EHVR metric is informative, and say so loudly.
+
+    A reference point that no attainable outcome dominates yields EHVR = 0 for
+    every method and every seed.  The run still completes and every summary
+    file is still written, which is how the v2.2.1 campaign produced nine
+    families of perfectly formatted zeros.  This writes ``metric_health.json``
+    next to the summaries and prints a banner when the metric is degenerate.
+    """
+    finals = [float(r.get("final_ehvr", 0.0)) for r in results]
+    inits = [float(r.get("initial_ehvr", 0.0)) for r in results]
+    n_nonzero = sum(1 for v in finals if abs(v) > 0.0)
+    health = {
+        "n_runs": len(results),
+        "n_nonzero_final_ehvr": n_nonzero,
+        "n_nonzero_initial_ehvr": sum(1 for v in inits if abs(v) > 0.0),
+        "reference_point": list(getattr(cfg, "RESOLVED_REFERENCE_POINT", [])
+                                or []),
+        "reference_point_source": str(
+            getattr(cfg, "RESOLVED_REFERENCE_POINT_SOURCE", "unset")),
+        "reference_point_mode": str(
+            getattr(cfg, "REFERENCE_POINT_MODE", "config")),
+        "degenerate": bool(results) and n_nonzero == 0,
+    }
+    try:
+        with open(out / "metric_health.json", "w") as fh:
+            json.dump(health, fh, indent=2)
+    except Exception as err:  # pragma: no cover - advisory only
+        print(f"[metric-health] could not write metric_health.json: {err!r}")
+
+    if health["degenerate"]:
+        print("\n" + "!" * 72)
+        print("DEGENERATE METRIC: every run finished with EHVR = 0.")
+        print(f"  reference point : {health['reference_point']} "
+              f"({health['reference_point_source']})")
+        print("  Nothing attainable dominates it, so all methods tie at zero.")
+        print("  Fix: set REFERENCE_POINT_MODE='auto' in the config, then")
+        print("       python scripts/recompute_metrics.py <config stem>")
+        print("       -- this repairs the metric from the stored designs")
+        print("          without re-running any Bayesian optimisation.")
+        print("!" * 72 + "\n", flush=True)
+    return health
+
+
 def _completed_keys(results: Sequence[Dict[str, object]]):
     return {
         (int(r.get("init_seed", r["seed"])), int(r.get("run_seed", 0)),
@@ -652,6 +813,8 @@ def run_benchmark(cfg: Config) -> List[Dict[str, object]]:
                 results.append(result)
                 completed.add((init_seed, run_seed, method))
                 save_results_checkpoint(results, cfg)
+                mem = (f", peak_rss={peak_rss_gb():.2f}GiB"
+                       if getattr(cfg, "LOG_PEAK_MEMORY", True) else "")
                 print(
                     f"  Final EHVR: {result['final_ehvr']:.4f}, "
                     f"Gain: {result['ehvr_gain']:.4f}, "
@@ -659,7 +822,7 @@ def run_benchmark(cfg: Config) -> List[Dict[str, object]]:
                     f"{result['total_algorithm_time']:.1f}s, "
                     f"evaluation_time="
                     f"{result['total_evaluation_time']:.1f}s, "
-                    f"wallclock={time.time() - m_start:.1f}s",
+                    f"wallclock={time.time() - m_start:.1f}s{mem}",
                     flush=True,
                 )
 
@@ -683,6 +846,10 @@ def run_benchmark(cfg: Config) -> List[Dict[str, object]]:
         write_bias_variance_csvs(bv, cfg)
         print_bias_variance(bv)
 
+    write_metric_health(results, cfg, out)
+
     print(f"\nOutputs written to: {out.resolve()}")
+    if getattr(cfg, "LOG_PEAK_MEMORY", True):
+        print(f"Peak RSS: {peak_rss_gb():.2f} GiB")
     print(f"Total runtime: {time.time() - start:.1f}s")
     return results

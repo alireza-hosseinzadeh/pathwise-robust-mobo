@@ -1,0 +1,108 @@
+================================================================================
+ MANY-OBJECTIVE STUDY (prmobo 2.11.1) ON CSF3: the commands, in order
+ Never run torch code on a login node: every python step that imports torch goes through
+ slurm/run_tool.slurm (marked [job]); the others read JSON only (marked [login]).
+ The jobs use the Python of the anaconda module with the packages in ~/.local, whatever your
+ shell has active (README_MANY.md, "The Python the jobs use"). Each job log starts with it.
+ In every new shell, first:  module load apps/binapps/anaconda3/2023.09
+ README_MANY.md says what each step is for.
+ 2.11.0 replaces 2.10.0: do not mix runs of the two (README_MANY.md, first section).
+ 2.11.1 changes no numerical code: runs of 2.11.0 and 2.11.1 can be mixed (step 0b).
+================================================================================
+
+ 0. A FOLDER OF ITS OWN (next to the paper's campaign folder, which stays as it is)
+   cd <the folder that holds prmobo_csf3_package_v2_8_0>
+   [ -d prmobo_many ] && mv prmobo_many prmobo_many_v2_10_0     # only if it holds 2.10.0 (a 2.11.0 folder: step 0b)
+   unzip -q prmobo_many_v2_11_1.zip                    # creates prmobo_many/
+   cd prmobo_many
+   mkdir -p slurm_logs output
+
+ 0b. OR: UPDATE A 2.11.0 FOLDER IN PLACE (configs/, many_lists/, output/ and slurm_logs/ are kept)
+   cd <the folder that holds prmobo_many>
+   unzip -o -q prmobo_many_v2_11_1.zip                 # jobs already submitted keep running
+   cd prmobo_many
+
+ 1. ONE NEW DEPENDENCY, moocore (exact hypervolume from five objectives on) [login, needs internet]
+   module load apps/binapps/anaconda3/2023.09
+   PY=/opt/apps/apps/binapps/anaconda3/2023.09/bin/python   # the Python the jobs use
+   $PY -m pip install --user --dry-run "moocore>=0.1.4" | tail -1
+   (it should say "Would install cffi-... moocore-..."; stop if it names numpy, scipy or torch)
+   $PY -m pip install --user "moocore>=0.1.4"
+   $PY -c "import moocore, numpy; print(moocore.__version__, numpy.__version__)"
+   (a plain "pip install" in a shell with the conda env prmobo active goes into that env, which
+    the jobs do not use. To run the jobs in a conda env that holds every package, export
+    PRMOBO_ENV=<env> before submitting. The scripts put this folder's src/ first on the path, so
+    the campaign folder keeps running its own code.)
+
+ 2. TESTS [job]
+   sbatch slurm/run_tool.slurm -m pytest tests/test_many.py -q
+   head -1 slurm_logs/prmobo_tool.<id>.out             # "python: /opt/apps/apps/binapps/anaconda3/2023.09/bin/python 3.11.5"
+   tail -3 slurm_logs/prmobo_tool.<id>.out             # "69 passed", or "63 passed, 6 skipped" without pymoo
+   (a job that stops at once with exit code 3 is on a Python without the packages: its log says which)
+
+ 3. CONFIGURATIONS [login]
+   python scripts/make_many_configs.py                 # 388 configs in configs/, lists in many_lists/, many_manifest.json
+
+ 4. REFERENCE POINTS AND INITIAL DESIGNS [job, about 30 minutes]
+   sbatch slurm/run_tool.slurm scripts/prepare_many.py
+   tail -2 slurm_logs/prmobo_tool.<id>.out             # "388 of 388 configurations ready"; any FAIL line says why
+
+ 5. THE PROBE: the paper's compute rule, one (config, method) pair per task [login + jobs]
+   python scripts/probe_many.py --list                 # many_lists/probe_tasks_c4/c6/c8.txt, about 1,260 pairs
+   (if the 2.10.0 probe already ran in this folder's output/: --list --pending lists only the pairs
+    without a verdict, and the verdicts on disk are kept; the step costs do not depend on what
+    2.11.0 changed)
+   bash scripts/submit_probe_many.sh 40                # one array per memory tier, 40 tasks at a time each
+   squeue --me -h -o "%j" | grep -c probe_many         # 0 = done (a few hours)
+   python scripts/probe_many.py --collect              # [login] the table; exit 0 = every pair has a verdict
+   (FAILED means the method raised an error: read it in the table, or in output/_gate/probe_many/<config>__<method>.json,
+    before you accept the exclusion, since a bug should be fixed rather than ruled out.
+    A pair listed as KILLED ran out of memory or wall time: sacct -j <job> -X -o JobID,State,MaxRSS says which.
+    A pair still NOT RUN when the arrays are done never got past its imports: read its
+    slurm_logs/probe_many_c<cores>.<job>_<index>.err, fix the cause and submit that index again.
+    To redo one pair, delete output/_gate/probe_many/<config>__<method>.started and resubmit that index:
+    PROBE_TASKS=many_lists/probe_tasks_c4.txt sbatch -a <index> -n 4 slurm/probe_many.slurm)
+
+ 6. APPLY THE PROBE [login]
+   python scripts/make_many_configs.py --probe output/_gate/probe_many_summary.json
+   (prints the methods left out of each problem, as make_pshi_configs.py did for the paper;
+    many_manifest.json keeps the list with the reasons)
+
+ 7. SUBMIT, in this order (each line skips what has already started; run it again any time)
+   PRMOBO_TIME=7-0 bash scripts/submit_many.sh many_lists/main.txt 10       # 35 problems, the whole field (7-day seed tasks)
+   bash scripts/submit_many.sh many_lists/common.txt 10     # PSHI-J_cs on every problem
+   bash scripts/submit_many.sh many_lists/norm.txt 10       # PSHI-J on rescaled outcomes, every problem (new)
+   bash scripts/submit_many.sh many_lists/ablation.txt 10   # L1, cheb, simplex, dirichlet, simplex_iw, L256
+   bash scripts/submit_many.sh many_lists/factor.txt 10     # PSHI-F, the robust form, the moment forms
+   bash scripts/submit_many.sh many_lists/capped.txt 10     # PSHI-tau
+   bash scripts/submit_many.sh many_lists/regime.txt 10     # the controlled realizability test, M = 5, 8, 10
+   bash scripts/submit_many.sh many_lists/soft.txt 10       # feasibility weighting
+   bash scripts/submit_many.sh many_lists/nw.txt 10         # the n_w sweep (6 and 8 cores for n_w >= 64)
+   PRMOBO_TIME=7-0 bash scripts/submit_many.sh many_lists/variants.txt 10   # noise, law and risk-level variants
+   main.txt lists the 17 problems of 2.10.0 first, then the car cab, the polygon and DTLZ2 at ten
+   objectives, the front shapes and the scale test, and WFG last. With a throttle the queue keeps
+   that order.
+   Seed tasks get 4 days unless PRMOBO_TIME says otherwise; the single-method families need far less.
+   A task that runs out of time resumes from its last finished iteration when resubmitted (step 8).
+
+ 8. STATUS AND RESUBMISSION [login]
+   python scripts/campaign_status.py $(cat many_lists/main.txt)     # one line per config; exit 0 = all done and merged
+   python scripts/campaign_status.py --quiet $(cat many_lists/all.txt)
+   (it prints the submit_one_config.sh lines for the seeds that still owe work, and a merge job
+    where every seed is done but the merge is missing: sbatch slurm/merge_config.slurm <stem>)
+
+ 9. THE DRAW CHECK at 2,048 realizations on the eleven ablation problems with up to eight objectives [jobs, after their merges]
+   RESCORE_LIST=many_lists/rescore_draws.txt sbatch -t 3-0 -a 0-10 slurm/rescore_draws.slurm
+
+10. THE REALIZABILITY AUDIT [job]
+   sbatch slurm/run_tool.slurm scripts/realizability_audit.py $(cat many_lists/audit.txt) --out output/realizability_audit_many.csv
+
+11. COLLECT AND SEND [login]
+   for s in $(cat many_lists/all.txt); do f=output/$s/final_summary.csv; [ -f $f ] && echo $f; done > list_many.txt
+   ls output/pshi_*/final_rescore_J2048.csv output/realizability_audit_many.csv 2>/dev/null >> list_many.txt
+   echo many_manifest.json >> list_many.txt; echo output/_gate/probe_many_summary.json >> list_many.txt
+   zip -q results_many.zip -@ < list_many.txt; unzip -l results_many.zip | tail -1
+
+12. READ-OUT (laptop; pandas and scipy)
+   unzip -q results_many.zip -d R
+   python scripts/report_many.py --results R/output --manifest R/many_manifest.json --out many_report

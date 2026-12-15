@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prmobo"
-version = "2.2.1"
-description = "Path-wise robust multi-objective Bayesian optimization under input noise: survival-contour representatives and path-averaged hypervolume"
+version = "2.11.2"
+description = "Probabilistic robust multi-objective Bayesian optimization via path-wise risk measures of the realized front"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -18,7 +18,7 @@ dependencies = [
   "gpytorch>=1.11",
   "numpy>=1.24",
   "scipy>=1.10",
-  "pandas>=2.0",
+  "moocore>=0.1.4",
 ]
 
 [project.optional-dependencies]

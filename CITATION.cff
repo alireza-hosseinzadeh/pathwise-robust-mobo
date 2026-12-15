@@ -1,20 +1,30 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the accompanying article."
-title: "prmobo: Path-wise Robust Multi-Objective Bayesian Optimization"
-version: 2.2.1
+message: "If you use this software, please cite the article given below."
+title: "pathwise-robust-mobo (prmobo): probabilistic robust multi-objective Bayesian optimization via path-wise risk measures"
+version: 2.11.2
+date-released: 2026-12-14
 type: software
+license: MIT
+repository-code: "https://github.com/alireza-hosseinzadeh/pathwise-robust-mobo"
 authors:
   - family-names: "Hosseinzadeh"
     given-names: "Alireza"
     affiliation: "Cathie Marsh Institute, The University of Manchester"
+  - family-names: "Álvarez"
+    given-names: "Mauricio A."
+    affiliation: "Department of Computer Science, The University of Manchester"
   - family-names: "Allmendinger"
     given-names: "Richard"
     affiliation: "Alliance Manchester Business School, The University of Manchester"
-  - family-names: "Alvarez Lopez"
-    given-names: "Mauricio"
-    affiliation: "Department of Computer Science, The University of Manchester"
 preferred-citation:
   type: article
-  title: "Path-wise Robust Multi-Objective Bayesian Optimization under Input Noise: Survival-Contour Representatives and Path-Averaged Hypervolume"
+  title: "Probabilistic Robust Multi-Objective Bayesian Optimization via Path-wise Risk Measures of the Realized Front"
+  authors:
+    - family-names: "Hosseinzadeh"
+      given-names: "Alireza"
+    - family-names: "Álvarez"
+      given-names: "Mauricio A."
+    - family-names: "Allmendinger"
+      given-names: "Richard"
   journal: "European Journal of Operational Research (under review)"
   year: 2026

@@ -11,7 +11,7 @@
 # ---------------------------------------------------------------------------
 # OPTIONAL whole-config GPU job -- kept for completeness, NOT recommended.
 #
-# Why the GPU partition is slower here: this pipeline is sequential Bayesian
+# Why your earlier GPU runs were slow: this pipeline is sequential Bayesian
 # optimisation on GPs with ~34 training points and 4-5 MC samples. Those
 # tensors are far too small to amortise CUDA kernel-launch latency, so an
 # A100 iteration is typically SLOWER than 2 AMD Genoa cores -- and a single
@@ -35,19 +35,10 @@ module load apps/binapps/anaconda3/2023.09 || {
     exit 3
 }
 module load libs/cuda/12.8.1
-ENV_NAME="${PRMOBO_ENV:-prmobo}"
-if ! source activate "${ENV_NAME}" 2>/dev/null; then
-    echo "ERROR: conda env '${ENV_NAME}' not found. Existing envs:"
-    conda env list 2>/dev/null || true
-    echo "Fix (either):"
-    echo "  bash scripts/bootstrap_env.sh              # creates env 'prmobo'"
-    echo "  bash scripts/bootstrap_env.sh myenv           # installs into an existing env,"
-    echo "  export PRMOBO_ENV=myenv                       #   then submit with this set"
-    exit 3
-fi
-if ! python -c "import prmobo" 2>/dev/null; then
-    echo "ERROR: env '${ENV_NAME}' is active but the prmobo package is not installed in it."
-    echo "  Run: bash scripts/bootstrap_env.sh ${ENV_NAME}"
+source slurm/python_env.sh
+# the package of this folder (src/, which the scripts put first on the path) must import
+if ! python -c "import sys; sys.path.insert(0, 'src'); import prmobo" 2>/dev/null; then
+    echo "ERROR: the prmobo package of this folder (src/) does not import with $(command -v python)."
     exit 3
 fi
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}

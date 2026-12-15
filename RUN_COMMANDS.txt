@@ -1,19 +1,260 @@
+================================================================================
+ v2.9.8 QUICK REFERENCE: the independent draws (CHANGELOG), the reruns, the re-score, PSHI-F
+ (campaign folder; module + env loaded; never torch code on a login node: use slurm/run_tool.slurm)
+================================================================================
+
+ 0. SNAPSHOT AND CODE (the overlay may go in while other jobs run: running tasks keep the code they loaded,
+    and the methods of the clamp_* check draw nothing that changed)
+   zip -q summaries_pre298.zip output/*/final_summary.csv                 # the v2.9.7 summaries, kept
+   unzip -o prmobo_v298_overlay.zip                                       # 26 files
+   sbatch slurm/run_tool.slurm -m pytest tests/test_v298.py -q            # expect "31 passed" in slurm_logs/prmobo_tool.<id>.out
+
+ 1. LIST what is repeated (about 12,200 runs on 86 configurations; step 4 adds 24 older ablations, 480 runs)
+   sbatch slurm/run_tool.slurm scripts/prune_runs_for_rerun.py --list --paper --write-list rerun_list_v298.txt
+   tail -3 slurm_logs/prmobo_tool.<id>.out; wc -l rerun_list_v298.txt
+
+ 2. A LOOK before pruning (optional; checks the archives' settings and shows the size of the change; installs nothing)
+   printf '%s\n' pshi_toy pshi_gmm2 pshi_dtlz2 > rescore298_look.txt
+   RESCORE_LIST=rescore298_look.txt sbatch -a 0-2 slurm/rescore_v298.slurm
+   grep -h "settings check\|median\|FAILED\|MISMATCH" slurm_logs/pshi_rescore298.*.out   # "N/N runs reproduce"
+
+ 3. PRUNE (backs up every checkpoint as results_checkpoint_pre298.pkl, then removes the affected records)
+   sbatch slurm/run_tool.slurm scripts/prune_runs_for_rerun.py --prune --paper
+   grep -c "removed" slurm_logs/prmobo_tool.<id>.out                     # one line per configuration in rerun_list_v298.txt
+
+ 4. RERUN (resumption skips every method that was not pruned); the stage family first, the rest after
+   for s in $(grep '^pshi_' rerun_list_v298.txt); do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh configs/$s.json 10; done
+   for s in $(grep -v '^pshi_' rerun_list_v298.txt); do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh configs/$s.json 10; done
+   The four ablation variants on the six older ablation problems ran in the older folder; here they run fresh:
+   python scripts/make_ablation_configs.py --problems toy,gmm2,gmm2_noise4x,gmm3,dtlz4,penicillin --variants L1,cheb,simplex,dirichlet
+   for v in L1 cheb simplex dirichlet; do for p in toy gmm2 gmm2_noise4x gmm3 dtlz4 penicillin; do s=abl_pshi_${v}_$p; [ -d output/$s ] || echo $s; done; done > fresh_list_v298.txt
+   for s in $(cat fresh_list_v298.txt); do bash scripts/submit_one_config.sh configs/$s.json 10; done      # 24 configs if none of them is here
+   cat rerun_list_v298.txt fresh_list_v298.txt > all_v298.txt
+   python scripts/campaign_status.py $(cat all_v298.txt) --clamp            # exit 0 = all done and merged, the clamp jobs included
+
+ 4b. THE CLAMP RULE (27 Oct 2026; CHANGELOG): the RMOBO-IU variant is rerun clamped on the 37 stage problems outside the
+    check (clamp_iu_<stem>), and the published RMOBO-IU gets the same check on the eight (clamp_al_<stem>). The configs are
+    the stage configs with METHODS = ["rmobo_iu"] or ["rmobo_iu_al"] and PERTURBATION_CLAMP = true (JSON only, fine on a
+    login node; each writes its list file):
+   python scripts/make_v297_checks.py --iu-all --al      # 37 clamp_iu_* and 8 clamp_al_*; leave out a family whose jobs are queued
+   for s in $(cat clamp_iu_list.txt clamp_al_list.txt); do bash scripts/submit_one_config.sh configs/$s.json 10; done
+   cat clamp_iu_list.txt clamp_al_list.txt >> all_v298.txt
+   Locally, scripts/report_v297_checks.py --results <results> gives the verdict of the clamp_al check; if it meets the
+   rule, rmobo_iu_al is rerun clamped on every problem the same way, and those runs replace its reported ones.
+
+ 5. RE-SCORE AND INSTALL (after the last merge; every configuration of the paper's families with an archive;
+    if the n_w sweep folders output/pshi_bc_nw8 ... are in the older folder, copy them here first)
+   for f in configs/*.json; do s=$(basename $f .json); [ -d output/$s ] && echo $s; done | grep -E '^(pshi_|abl_pshi_|reg_|het_|clamp_)' > rescore298_list.txt
+   ls -d output/pshi_*_nw*/ 2>/dev/null | sed 's|output/||; s|/$||' | grep -vE '_s[0-9]+$' >> rescore298_list.txt; sort -u -o rescore298_list.txt rescore298_list.txt
+   INSTALL=1 sbatch -a 0-$(( $(wc -l < rescore298_list.txt) - 1 ))%20 slurm/rescore_v298.slurm
+   J=<the job id sbatch printed>; sacct -j $J -X -n -o State | sort | uniq -c                    # all COMPLETED
+   grep -l "NOT installed\|check failed" slurm_logs/pshi_rescore298.${J}_*.out; grep -l Traceback slurm_logs/pshi_rescore298.${J}_*.err   # must print nothing
+   grep -l "installed as final_summary" slurm_logs/pshi_rescore298.${J}_*.out | wc -l              # = lines of rescore298_list.txt
+   (a task that hit the 2-day limit is resubmitted with the same command and '-a <its index>'; it resumes)
+
+ 5b. ONE UNION-MVaR EVALUATOR (31 Oct 2026; CHANGELOG). Step 5 kept the archive's union-MVaR values for the runs
+    that were not repeated (Sobol per design), while the repeated runs carry v2.9.8's (pseudo-random), which run
+    higher; this copies the re-score's union value into every summary (pandas only; the summary is kept once as
+    final_summary_preunion.csv; running it again changes nothing):
+   sbatch slurm/run_tool.slurm scripts/install_union_v298.py --results output
+   grep -c "installed" slurm_logs/prmobo_tool.<id>.out; grep FAILED slurm_logs/prmobo_tool.<id>.out   # the second prints nothing
+   (the analysis of 31 October ran this on the unzipped results_v298.zip, so the folder here only needs it for local work)
+
+ 6. DRAW CHECK at 2,048 realisations, again with the v2.9.8 evaluator. rescore_draws.py skips runs already in
+    final_rescore_J2048.csv, so the v2.9.7 files are moved aside first; the read-out (report_draws_check.py) takes
+    the 256-draw side from rescore_check_v298.csv. Penicillin needs about 4 min a run at 2,048 draws, hence -t 3-0
+   printf '%s\n' pshi_toy pshi_gmm2 pshi_gmm2_noise4x pshi_gmm3 pshi_dtlz4 pshi_penicillin pshi_bc pshi_gmm4 > rescore_list.txt
+   for s in $(cat rescore_list.txt); do f=output/$s/final_rescore_J2048.csv; [ -f $f ] && mv -n $f output/$s/final_rescore_J2048_v297.csv; done
+   ls output/pshi_*/final_rescore_J2048.csv 2>/dev/null | wc -l                                   # must be 0
+   sbatch -t 3-0 -a 0-7 slurm/rescore_draws.slurm
+   (a task that times out is resubmitted with '-a <its index>'; it resumes from its CSV)
+
+ 7. COLLECT and send (the summaries need not wait for the draw check, whose files go in a second zip)
+   for f in configs/pshi_*.json configs/abl_pshi_*.json configs/reg_*.json configs/het_*.json configs/clamp_*.json; do s=$(basename $f .json); [ -f output/$s/final_summary.csv ] && echo output/$s/final_summary.csv; done > list298.txt
+   ls output/pshi_*_nw*/final_summary.csv output/*/rescore_check_v298.csv >> list298.txt
+   zip -q results_v298.zip -@ < list298.txt
+   zip -q draws_v298.zip output/pshi_*/final_rescore_J2048.csv                                    # after step 6
+
+ 8. PSHI-F IN THE PAPER (31 Oct 2026; CHANGELOG). Every variant on the eight ablation problems (the pilot, rules R1 to R3)
+    and PSHI-F at share 0.5 on the other 44 problems of the paper with a Gaussian law (rule R4), 92 configurations of
+    20 seeds and 50 iterations, plus the factor column of every comparator on those 52 problems (evaluation only).
+    The rules are in the docstring of make_factor_pilot_configs.py and are fixed when the runs are submitted.
+   squeue --me -h -o "%j" | grep -c factor; ls -d output/pilot_factor_* 2>/dev/null | wc -l      # both 0: nothing submitted yet
+   zip -qr code_pre_factor.zip src scripts slurm analysis tests; unzip -o prmobo_v298_factor_overlay.zip   # code backup, then the overlay
+   sbatch slurm/run_tool.slurm -m pytest tests/test_v298.py -q                                   # expect "32 passed" in slurm_logs/prmobo_tool.<id>.out
+   zip -q summaries_prefactor.zip output/*/final_summary.csv                                    # the summaries before the factor re-score
+   python scripts/make_factor_pilot_configs.py --suite                                          # JSON only: 92 configs, factor_list.txt, rescore298_factor.txt
+   for s in $(cat factor_list.txt); do
+     if [ -d output/$s ] || compgen -G "output/${s}_s[0-9]*" > /dev/null || squeue --me -h -o "%j" | grep -qx "seed_$s"; then echo "skip $s"; continue; fi
+     PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh configs/$s.json 10
+   done 2>&1 | tee submit_factor.log; grep -c "^submitted" submit_factor.log                    # 92 (a second pass prints only skips)
+   INSTALL=1 FACTOR_SHARE=0.5 REPLACE_UNION=1 RESCORE_LIST=rescore298_factor.txt sbatch -a 0-$(( $(wc -l < rescore298_factor.txt) - 1 ))%20 slurm/rescore_v298.slurm
+   J=<the job id sbatch printed>; sacct -j $J -X -n -o State | sort | uniq -c                    # all COMPLETED
+   grep -l "NOT installed\|check failed" slurm_logs/pshi_rescore298.${J}_*.out; grep -l Traceback slurm_logs/pshi_rescore298.${J}_*.err   # must print nothing
+   grep -l "installed as final_summary" slurm_logs/pshi_rescore298.${J}_*.out | wc -l              # = lines of rescore298_factor.txt
+   python scripts/campaign_status.py $(cat factor_list.txt)                                       # exit 0 = every run done and merged
+   for s in $(cat factor_list.txt); do echo output/$s/final_summary.csv; done > list_factor.txt
+   for s in $(cat rescore298_factor.txt); do echo output/$s/final_summary.csv; echo output/$s/rescore_check_v298.csv; done >> list_factor.txt
+   zip -q results_factor.zip -@ < list_factor.txt                                               # send this zip
+   python scripts/report_factor_pilot.py --results <dir with pshi_*, het_*, abl_pshi_common_*, pilot_factor_*> --tex pilot.tex   # local read-out
+    DONE 1-3 Nov 2026: 92 submitted, re-score 151/151 installed, 1,838 of 1,840 seed runs merged when results_factor.zip was
+    sent on 2 Nov (pilot_factor_mvscalar_gmm4 seeds 14 and 16 were still running), and the last two on 3 Nov
+    (results_factor_gmm4.zip, the checks below). The merge job of a submission (merge_<stem>, -d afterany) does the merge.
+    Never run merge_seeds.py on the login node: it imports torch. If campaign_status.py asks for a merge, submit it as a job.
+   squeue --me -h -o "%i %j %T"                                                                    # nothing left for mvscalar_gmm4
+   sacct -X -n -S now-4days -o JobID%20,JobName%40,State,ExitCode | grep mvscalar_gmm4 | awk '{print $2, $3, $4}' | sort | uniq -c
+                                                     # 20 seed_... COMPLETED 0:0 and 1 merge_... COMPLETED 0:0
+   python scripts/campaign_status.py pilot_factor_mvscalar_gmm4; echo "exit $?"                    # "complete", exit 0
+   sbatch slurm/merge_config.slurm pilot_factor_mvscalar_gmm4                                      # only if it says MERGE
+   python scripts/campaign_status.py --quiet $(cat factor_list.txt)                                # 92/92 complete and merged
+   awk -F, '{sub(/\r$/,"")} NR==1{for(i=1;i<=NF;i++) if($i=="final_ehvr_realized_cvar_factor") c=i; if(!c){print "NO FACTOR COLUMN"; exit} next} {n++; if($c!="") f++; m[$1]++} END{if(c){for(k in m) print k, m[k]; print "rows", n, "factor filled", f}}' output/pilot_factor_mvscalar_gmm4/final_summary.csv
+                                                     # ergo2_mv_scalar 20 / rows 20 factor filled 20
+   zip -q results_factor_gmm4.zip output/pilot_factor_mvscalar_gmm4/final_summary.csv; unzip -l results_factor_gmm4.zip   # send this zip
+    Locally (the released analysis, from the merged results directory R = campaign folders with the factor column + pilot_factor_*):
+   python analysis/stage3_tables.py --results R --out out_f                                          # tables + text_numbers.json["factor"]
+   python scripts/report_factor_pilot.py --results R --tex pilot.tex --json factor_verdicts.json      # rules R1-R4 read-out
+   python analysis/verify_stage3_text.py ... --numbers out_f/text_numbers.json --results R --factor-json factor_verdicts.json
+    Verdicts of 2 Nov 2026: R1 not met (within 2% on 3 of 8), R2 met (7, 8, 7, 7 of 8), R3 not met (0 of 8), R4 not met (30 of 52).
+
+================================================================================
+ v2.9.7 QUICK REFERENCE (CSF3 campaign folder; module/conda loaded; CUDA_VISIBLE_DEVICES="")
+================================================================================
+
+ STATE
+   squeue --me -h -o "%T" | sort | uniq -c
+   sacct -X -n -S now-7days -o JobName%30,State | awk '$1 ~ /^seed_/ {print $2}' | sort | uniq -c
+   python scripts/campaign_status.py --stage --ablations [--regime --capped --common]   # one line per config + commands owed; exit 0 = done
+
+ CONTINUE (queue empty): the commands campaign_status.py prints, or
+   PSHI_TIME=4-0 bash scripts/stage2_addon.sh --mvar | tail -1                 # stage 3: only missing (seed, method) work
+   python scripts/find_incomplete.py <stems> --format sbatch | bash           # any family, only missing tasks
+   PRMOBO_CORES=6 PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh configs/<stem>.json 10 '<tasks>'   # more memory/time
+
+ NEW EXPERIMENTS (v2.9.2)
+   python scripts/make_regime_configs.py --seeds 20 --iterations 50
+   for c in configs/reg_*.json; do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh "$c" 10; done
+   python scripts/realizability_audit.py pshi_toy pshi_gmm2 pshi_gmm3 pshi_gmm4 --all-regime   # login node, ~minutes
+   python scripts/make_capped_configs.py --seeds 20 --iterations 50
+   for c in configs/abl_pshi_capped_*.json; do bash scripts/submit_one_config.sh "$c" 10; done
+   printf '%s\n' pshi_toy pshi_gmm2 pshi_gmm2_noise4x pshi_gmm3 pshi_dtlz4 pshi_penicillin pshi_bc pshi_gmm4 > rescore_list.txt
+   sbatch -a 0-7 slurm/rescore_draws.slurm                                    # final collections at 2048 draws, archives untouched
+
+ REFERENCE REVIEW (v2.9.7): published rules beside the campaign variants, two checks, three reruns
+   python scripts/make_pshi_configs.py --seeds 20 --iterations 50 | tail -1   # 54 configs; 9 methods appended on 45 of them, 2 on the other 9
+   for c in $(grep -l '"mvar_nehvi_1path_crn"' configs/pshi_*.json); do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh "$c" 10; done   # resumes; runs only the new methods
+   python scripts/make_v297_checks.py                                        # 8 clamp_* and 3 het_* configs
+   for c in configs/clamp_*.json configs/het_*.json; do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh "$c" 10; done
+   for s in bc_hetero gmm2_hetero gmm2_mul; do mv output/abl_pshi_common_$s output/abl_pshi_common_${s}_v296; for d in output/abl_pshi_common_${s}_s*; do [ -d "$d" ] && mv "$d" "output/v296_$(basename $d)"; done; bash scripts/submit_one_config.sh configs/abl_pshi_common_$s.json 10; done
+   python scripts/campaign_status.py --stage --common --clamp --het            # exit 0 = done
+   python scripts/report_v297_checks.py --results <dir with pshi_*, clamp_*, het_*> --tex v297_checks.tex   # local read-out
+
+ NEW METHOD (v2.9.5): ERGO-II proper (ergo2_ehvi) on the 45 problems that admit MARS
+   python scripts/make_pshi_configs.py --seeds 20 --iterations 50 | tail -1   # 54 configs; ergo2_ehvi appended on 45 of them
+   for c in $(grep -l '"ergo2_ehvi"' configs/pshi_*.json); do PRMOBO_TIME=4-0 bash scripts/submit_one_config.sh "$c" 10; done   # resumes; runs only ergo2_ehvi
+
+ NEW EXPERIMENT (v2.9.4): the common-shock form of PSHI-J (PSHI-J_cs in the paper) on the whole suite
+   python scripts/make_ablation_configs.py --all-problems --variants common   # 54 configs; the 8 already run are unchanged
+   for c in configs/abl_pshi_common_*.json; do bash scripts/submit_one_config.sh "$c" 10; done   # resumption skips finished seeds
+   python scripts/campaign_status.py --common                                  # progress; exit 0 = done
+   for f in configs/abl_pshi_common_*.json; do echo output/$(basename $f .json)/final_summary.csv; done > common_list.txt
+   zip results_common_v294.zip -@ < common_list.txt
+   python scripts/report_common_suite.py --results <dir with pshi_* and abl_pshi_common_*> --tex common_suite.tex   # local read-out
+
+ COLLECT (campaign_status.py exits 0)
+   for f in configs/pshi_*.json; do echo output/$(basename $f .json)/final_summary.csv; done > pshi_list.txt
+   for f in configs/abl_pshi_*_bc.json configs/abl_pshi_*_gmm4.json configs/abl_pshi_simplex_iw_*.json; do echo output/$(basename $f .json)/final_summary.csv; done > abl_list.txt
+   for f in configs/reg_*.json configs/abl_pshi_capped_*.json; do echo output/$(basename $f .json)/final_summary.csv; done > v292_list.txt
+   ls output/pshi_*/final_rescore_J2048.csv output/realizability_audit.csv >> v292_list.txt
+   zip results_pshi_v290.zip -@ < pshi_list.txt; zip results_ablations_v290.zip -@ < abl_list.txt; zip results_v292.zip -@ < v292_list.txt
+
+ LOCAL READ-OUT (pandas, scipy): report_regime_controlled.py, report_capped.py, report_draws_check.py, report_common_suite.py  --results <dir> --tex <file>
+ PAPER TABLES (pandas, scipy): python analysis/stage3_tables.py --results <dir> --out <dir>; python analysis/verify_stage3_text.py ...   (analysis/README.md)
+
+================================================================================
+ v2.3.0 QUICK REFERENCE
+================================================================================
+
+ FIRST TIME / AFTER ANY CODE CHANGE -- validate before spending cluster time
+   bash scripts/run_pipeline.sh          # 6 staged checks, stops at first fail
+   sbatch slurm/gate.slurm               # ... or run it on a compute node
+   python scripts/gate.py --status       # what is still outstanding
+
+ REPAIR THE EXISTING v2.2.1 RESULTS (no re-optimisation)
+   python scripts/recompute_metrics.py --all --only-degenerate --dry-run
+   python scripts/recompute_metrics.py --all --only-degenerate
+   python scripts/merge_seeds.py --all   # also clears cross-config contamination
+
+ FINISH THE OUTSTANDING WORK
+   python scripts/find_incomplete.py     # see what is missing
+   bash scripts/resubmit_incomplete.sh   # submit exactly those task IDs
+
+ CHECK PROGRESS
+   python scripts/run_status_report.py --incomplete-only
+   python scripts/run_status_report.py --csv status.csv
+
+ DIAGNOSE WHY REP-EHVI TRAILS MARS (laptop, ~10 min; docs/diagnostics.md)
+   python scripts/diagnose_rep_ehvi.py --problem toy
+   python scripts/diagnose_rep_ehvi.py --problem dtlz4 --optimizer lbfgs
+
+ PILOT OF THE PATH-WISE ACQUISITION (v2.4; requires the gate token)
+   bash scripts/submit_pilot.sh            # 6 problems x 20 seeds x 8 methods
+   python scripts/pilot_report.py          # paired vs MARS on 3 metrics
+
+ FULL CAMPAIGN (requires the gate token)
+   bash scripts/submit_all.sh all 10
+
+ INDIVIDUAL STAGES
+   bash scripts/preflight.sh
+   python scripts/calibrate_reference_points.py --write-cache
+   python scripts/stress_probe.py --risky
+   python scripts/memory_probe.py --iterations 5
+   python scripts/smoke_run.py --seeds 2 --iterations 3
+
+================================================================================
+
 prmobo on CSF3 — commands
 =========================
+
+WHAT YOUR sacct OUTPUT MEANT (jobs 16904805_*)
+-----------------------------------------------
+Every seed task FAILED with ExitCode 1:0 after ~8-17 s. That is the
+jobscript dying at conda activation: it activates an env named "prmobo",
+which does not exist on your account (yours is "bo"), and the old package
+aborted there without a message. Fix = ONE of:
+
+    bash scripts/bootstrap_env.sh          # create env "prmobo" (recommended)
+    # -- or --
+    bash scripts/bootstrap_env.sh bo       # install prmobo into your "bo" env
+    export PRMOBO_ENV=bo                   # then set this before submitting
+
+Then verify BEFORE submitting:  bash scripts/preflight.sh   (all PASS)
+
+Also: your /net/scratch/.../prmobo_1 tree is the OLD package (15 configs).
+Deploy THIS zip fresh (any folder name), and delete stale outputs first:
+    rm -rf output/canonical_* output/*_s[0-9]*     # keep shared_initial_conditions
+
+IF A SUBMISSION SHOWS NOTHING RUNNING
+--------------------------------------
+The three folders you saw (canonical_zdt1, canonical_zdt1_s1,
+canonical_dtlz2) were archives SHIPPED inside the previous zip, not job
+output. The most likely cause of silently-dying tasks is the conda env:
+the jobscripts activate env "prmobo", which exists only after you run
+bootstrap once. Diagnose with:
+
+    bash scripts/preflight.sh
+    squeue --me
+    tail slurm_logs/*.err
+
+IMPORTANT: this package moves the canonical design to 50 iterations, so any
+output/canonical_* directories from the previous package are at the wrong
+horizon. Delete them before submitting (keep shared_initial_conditions):
+
+    rm -rf output/canonical_*  output/*_s[0-9]*
 
 ONE-TIME SETUP (login node)
 ---------------------------
 bash scripts/bootstrap_env.sh        # creates conda env "prmobo"
 bash scripts/preflight.sh            # must print all PASS
-
-To install into an existing environment instead of creating a new one, pass
-its name and export PRMOBO_ENV before submitting:
-
-    bash scripts/bootstrap_env.sh myenv
-    export PRMOBO_ENV=myenv
-
-Run preflight before every submission campaign; the jobscripts abort at
-conda activation if the environment is missing or lacks the package.
 
 SMOKE TEST (~15 min end to end)
 -------------------------------
@@ -41,12 +282,6 @@ Or one config at a time, e.g.:
     bash scripts/submit_one_config.sh configs/canonical_vehicle_safety.json
     ... (ls configs/canonical_*.json for the full list of 57)
 
-The canonical design is 50 iterations. Archives produced at a different
-horizon are not comparable; clear them before submitting, keeping the shared
-initial conditions:
-
-    rm -rf output/canonical_*  output/*_s[0-9]*
-
 MONITOR / RECOVER
 -----------------
 squeue --me
@@ -54,20 +289,6 @@ bash scripts/status.sh
 # resubmit specific failed seeds, then re-merge:
 sbatch -a 17,23 -t 2-0 slurm/array_seed_cpu.slurm configs/canonical_toy.json
 python scripts/merge_seeds.py canonical_toy
-
-TROUBLESHOOTING
----------------
-Seed tasks that exit within seconds with ExitCode 1:0 have died at conda
-activation — the environment named by PRMOBO_ENV (default "prmobo") either
-does not exist or does not have the package installed. Diagnose with:
-
-    bash scripts/preflight.sh
-    squeue --me
-    tail slurm_logs/*.err
-
-Note that output/<config> directories may be present from a previous
-deployment rather than from a submission that is currently running; check
-squeue rather than the filesystem to confirm what is queued.
 
 AFTER ALL MERGES FINISH
 -----------------------
@@ -79,8 +300,8 @@ NOTES
 - Configs regenerate from the canonical spec: python scripts/regen_configs.py
 - Problems where the alpha-survival dominated region can be empty at short
   horizons (may show zero robust HV until late iterations, or structurally):
-  osy, welded_beam, bnh, srn, mw7, c2dtlz2, gmm2_mul. Interpret their
-  early-iteration zeros accordingly.
+  osy, welded_beam, bnh, srn, mw7, c2dtlz2, gmm2_mul. They are included as
+  requested; interpret their early-iteration zeros accordingly.
 - Legacy (pre-1.1) config files load with warnings; removed keys are ignored.
 
 V2 FEATURES (q-batch, feasibility-weighted constraints, surrogates)

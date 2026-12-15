@@ -36,7 +36,6 @@ from typing import Dict, List
 import torch
 
 from botorch.acquisition.acquisition import AcquisitionFunction
-from botorch.sampling.normal import SobolQMCNormalSampler
 
 from ..config import Config
 from ..contours.representatives import build_representative_measure
@@ -44,7 +43,14 @@ from ..hv.hypervolume import batched_hvi_against_cells
 from ..hv.paths import build_cached_path_decompositions
 from ..problems import ProblemContext
 from ..utils.sampling import make_generator, sobol_dirichlet_stick_breaking
+from ..utils.samplers import make_normal_sampler
 
+
+
+def _acq_alpha(ctx, cfg) -> float:
+    """Contour level for the acquisition: ACQ_ALPHA if set, else ctx.alpha."""
+    value = getattr(cfg, "ACQ_ALPHA", None)
+    return float(ctx.alpha if value is None else value)
 
 class RepEHVIAcquisition(AcquisitionFunction):
     """Representative EHVI with survival-contour measures (q = 1).
@@ -86,8 +92,9 @@ class RepEHVIAcquisition(AcquisitionFunction):
         else:
             self.directions = None
 
-        self.candidate_sampler = SobolQMCNormalSampler(
-            sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]), seed=seed
+        self.candidate_sampler = make_normal_sampler(
+            sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]), seed=seed,
+            label="rep_ehvi/candidate",
         )
 
         # Constrained (feasibility-weighted) support: the surrogate then has
@@ -119,9 +126,9 @@ class RepEHVIAcquisition(AcquisitionFunction):
     @torch.no_grad()
     def _build_instance_cache(self) -> None:
         cfg = self.cfg
-        baseline_sampler = SobolQMCNormalSampler(
+        baseline_sampler = make_normal_sampler(
             sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]),
-            seed=self.seed + 101,
+            seed=self.seed + 101, label="rep_ehvi/baseline",
         )
         posterior = self.model.posterior(self.X_baseline)
         samples = baseline_sampler(posterior)  # S x (n_base * n_w) x out_dim
@@ -129,7 +136,7 @@ class RepEHVIAcquisition(AcquisitionFunction):
             self._reshape_to_clouds(samples, self.n_baseline))
 
         rep_info = self.measure_builder(
-            Y=clouds, cfg=cfg, alpha=self.ctx.alpha,
+            Y=clouds, cfg=cfg, alpha=_acq_alpha(self.ctx, cfg),
             differentiable=False,
             directions=self.directions,
         )
@@ -185,7 +192,7 @@ class RepEHVIAcquisition(AcquisitionFunction):
         return self.measure_builder(
             Y=samples_flat,
             cfg=self.cfg,
-            alpha=self.ctx.alpha,
+            alpha=_acq_alpha(self.ctx, self.cfg),
             differentiable=True,
             directions=None if self.directions is None
             else self.directions.to(samples_flat),
@@ -218,6 +225,7 @@ class RepEHVIAcquisition(AcquisitionFunction):
                 lower_cells=cache["lower"],
                 upper_cells=cache["upper"],
                 cell_mask=cache["mask"],
+                max_elements=getattr(self.cfg, "HVI_MAX_ELEMENTS", None),
             )                                        # b x R x L
             per_path = (hvi * weights[s].unsqueeze(-2)).sum(dim=-1)  # b x R
             utilities[s] = per_path @ cache["path_weights"].to(per_path)
@@ -271,6 +279,7 @@ class RepEHVIAcquisition(AcquisitionFunction):
                     lower_cells=cache["lower"],
                     upper_cells=cache["upper"],
                     cell_mask=cache["mask"],
+                    max_elements=getattr(self.cfg, "HVI_MAX_ELEMENTS", None),
                 )                                                   # R x L
                 per_path = (
                     hvi * weights[s, b, self.n_baseline].unsqueeze(0)

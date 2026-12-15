@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Final robust recommendation reports.
 
 This module produces design-level outputs for the final decision maker.  It is
@@ -8,8 +10,6 @@ not an acquisition module.  It summarizes, for each returned design ``x``,
 * expected and quantile outcomes;
 * directional and marginal noisy worst-case realized outcomes.
 """
-
-from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path

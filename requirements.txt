@@ -1,7 +1,7 @@
-torch==2.12.1
 botorch==0.18.1
 gpytorch==1.15.2
 numpy
 scipy
 pandas
 matplotlib
+moocore>=0.1.4

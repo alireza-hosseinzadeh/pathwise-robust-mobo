@@ -5,3 +5,8 @@ from .sampling import (  # noqa: F401
     set_seed,
     sobol_dirichlet_stick_breaking,
 )
+from .samplers import (  # noqa: F401
+    SOBOL_MAX_DIM,
+    DimensionSafeNormalSampler,
+    make_normal_sampler,
+)

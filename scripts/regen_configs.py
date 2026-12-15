@@ -198,6 +198,13 @@ BOTORCH_FIXED = {
                                                              0.05, 0.0875,
                                                              0.04, 0.04]}),
 }
+# Problems whose upstream BoTorch reference point cannot be dominated under
+# this experimental setup. Established empirically from the v2.2.1 archive:
+# every run on each of these finished with EHVR = 0 at every iteration, for
+# every method and every seed. They take REFERENCE_POINT_MODE="auto" instead.
+BOTORCH_UNATTAINABLE_REF = {"bnh", "srn", "osy", "welded_beam",
+                            "dh1", "dh2", "dh3", "dh4"}
+
 BOTORCH_NEW = ["branin_currin", "bnh", "constr", "srn", "osy", "mw7",
                "welded_beam", "dh1", "dh2", "dh3", "dh4", "zdt2", "zdt3",
                "c2dtlz2", "dtlz1", "dtlz3", "dtlz4", "dtlz5", "dtlz7"]
@@ -219,9 +226,25 @@ def botorch_spec(name):
     std = [round(0.05 * float(s), 6) for s in span]
     if len(set(std)) == 1:
         std = std[0]
-    return dict(FUNCTION_NAME=name, ALPHA=0.9, N_INITIAL_POINTS=6,
-                PERTURBATION_KWARGS={"method": "sobol-normal", "std_dev": std},
-                REFERENCE_POINT=[round(float(v), 4) for v in p.ref_point])
+    spec = dict(FUNCTION_NAME=name, ALPHA=0.9, N_INITIAL_POINTS=6,
+                PERTURBATION_KWARGS={"method": "sobol-normal", "std_dev": std})
+    if name in BOTORCH_UNATTAINABLE_REF:
+        # Do NOT inherit p.ref_point for these. Several BoTorch multi-objective
+        # test problems carry a reference point that upstream documents as a
+        # placeholder -- BNH and SRN ship [0, 0], which under the negation used
+        # here cannot be dominated by any non-negative objective, so the
+        # hypervolume is identically zero by construction. Others (OSY,
+        # WeldedBeam, DH1-DH4) carry values calibrated for the noise-free
+        # problem that are simply not reached once input noise is applied over
+        # a 50-iteration horizon. Copying them into the configs is what made
+        # nine families of the v2.2.1 campaign report a flat zero for every
+        # method and every seed. These derive their reference point instead.
+        spec["REFERENCE_POINT"] = None
+        spec["REFERENCE_POINT_MODE"] = "auto"
+    else:
+        spec["REFERENCE_POINT"] = [round(float(v), 4) for v in p.ref_point]
+        spec["REFERENCE_POINT_MODE"] = "validate"
+    return spec
 
 
 NEW4 = ["mars_ucb", "mars_ts", "qnparego_nominal", "exp_qnparego"]

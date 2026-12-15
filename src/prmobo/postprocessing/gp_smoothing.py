@@ -1,11 +1,11 @@
+from __future__ import annotations
+
 """Optional post-hoc GP smoothing for final recommendation summaries.
 
 This module is intentionally optional.  It depends on scikit-learn and is not
 used to define the robust utility.  It only smooths noisy seed/design-level
 summaries such as expected survival-contour HV or nondominated share.
 """
-
-from __future__ import annotations
 
 from dataclasses import dataclass
 

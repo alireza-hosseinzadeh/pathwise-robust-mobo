@@ -1,0 +1,6 @@
+pshi_dtlz2_m5_nw96 mars
+pshi_dtlz2_m5_nw96 expectation_nehvi
+pshi_dtlz2_m5_nw96 worstcase_nehvi
+pshi_dtlz2_m5_nw128 mars
+pshi_dtlz2_m5_nw128 expectation_nehvi
+pshi_dtlz2_m5_nw128 worstcase_nehvi

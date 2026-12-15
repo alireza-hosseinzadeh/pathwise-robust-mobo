@@ -24,6 +24,15 @@ from ..config import Config
 from ..problems import ProblemContext
 from . import baselines
 from .directional import get_dir_rep_ei
+from .path_ehvi import get_path_cvar_hvi, get_path_ehvi, get_path_ts
+from .literature import (get_bbox_inatsu, get_bbox_inatsu_mm, get_ergo2_ehvi, get_ergo2_mv, get_ergo2_mv_scalar,
+                         get_ergo2_mv_tail, get_ergo_mv, get_mv_parego, get_rmobo_iu, get_rmobo_iu_al, get_sparego,
+                         get_sparego_norm)
+from .mars_multi import get_mars_hv_multi, get_mars_multi, get_mars_multi_norm
+from .mars_variants import get_mars_ts_path, get_mars_ucb_chv
+from .single_path import get_expectation_nehvi_1path, get_mvar_nehvi_1path, get_nehvi_1path
+from .pshi import (get_pshi_capped, get_pshi_cvar, get_pshi_e, get_pshi_jcvar, get_pshi_jcvar_factor,
+                   get_pshi_jcvar_robust, get_pshi_jvar, get_pshi_mvar, get_pshi_union)
 from .rep_ehvi import RepEHVIAcquisition
 from .support_intersection import get_rep_ehvi_si
 from .zeroth_order.cma_es import make_cma_es
@@ -110,6 +119,32 @@ _REGISTRY: Dict[str, MethodSpec] = {
     "mars": MethodSpec(
         name="mars", model_kind="perturbed", factory=baselines.get_mars_nei,
     ),
+    # ---- multi-weight MARS (v2.6): L scalarisations per iteration, averaged ----
+    "mars_multi": MethodSpec(
+        name="mars_multi", model_kind="perturbed", factory=get_mars_multi,
+    ),
+    "mars_hv_multi": MethodSpec(
+        name="mars_hv_multi", model_kind="perturbed", factory=get_mars_hv_multi,
+    ),
+    # ---- literature re-implementations (v2.7): see acquisitions/literature.py ----
+    "sparego": MethodSpec(name="sparego", model_kind="plain", factory=get_sparego),
+    "rmobo_iu": MethodSpec(name="rmobo_iu", model_kind="perturbed", factory=get_rmobo_iu),
+    "ergo2_mv": MethodSpec(name="ergo2_mv", model_kind="perturbed", factory=get_ergo2_mv),      # the shared-draw moment NEHVI (ours)
+    # v2.9.8: the same model with one scalar multiple (the comonotone one-factor shock), from the
+    # whole law and from its lower 1 - alpha tail (the common-shock CVaR under the model)
+    "ergo2_mv_scalar": MethodSpec(name="ergo2_mv_scalar", model_kind="perturbed", factory=get_ergo2_mv_scalar),
+    "ergo2_mv_tail": MethodSpec(name="ergo2_mv_tail", model_kind="perturbed", factory=get_ergo2_mv_tail),
+    "ergo2_ehvi": MethodSpec(name="ergo2_ehvi", model_kind="perturbed", factory=get_ergo2_ehvi),  # ERGO-II (Wauters, 2024)
+    "ergo_mv": MethodSpec(name="ergo_mv", model_kind="perturbed", factory=get_ergo_mv),
+    "mv_parego": MethodSpec(name="mv_parego", model_kind="perturbed", factory=get_mv_parego),
+    "bbox_inatsu": MethodSpec(name="bbox_inatsu", model_kind="perturbed", factory=get_bbox_inatsu),
+    # ---- v2.9.7: the published rules beside the campaign variants (literature.py) ----
+    "sparego_norm": MethodSpec(name="sparego_norm", model_kind="plain", factory=get_sparego_norm),
+    "rmobo_iu_al": MethodSpec(name="rmobo_iu_al", model_kind="perturbed", factory=get_rmobo_iu_al),
+    "bbox_inatsu_mm": MethodSpec(name="bbox_inatsu_mm", model_kind="perturbed", factory=get_bbox_inatsu_mm),
+    # multi-weight MARS with MARS's own (normalised) Chebyshev scalarisation: the ablation
+    # of the single-weight rule with nothing else changed (mars_multi is un-normalised)
+    "mars_multi_norm": MethodSpec(name="mars_multi_norm", model_kind="perturbed", factory=get_mars_multi_norm),
     "mars_ucb": MethodSpec(
         name="mars_ucb", model_kind="perturbed",
         factory=baselines.get_mars_ucb,
@@ -117,6 +152,15 @@ _REGISTRY: Dict[str, MethodSpec] = {
     "mars_ts": MethodSpec(
         name="mars_ts", model_kind="perturbed",
         factory=baselines.get_mars_ts,
+    ),
+    # v2.9.7: MARS-UCB and MARS-TS as in the released code of Daulton et al. (2022);
+    # mars_ucb and mars_ts are the campaign's variants (acquisitions/mars_variants.py)
+    "mars_ucb_chv": MethodSpec(
+        name="mars_ucb_chv", model_kind="perturbed", factory=get_mars_ucb_chv,
+    ),
+    "mars_ts_path": MethodSpec(
+        name="mars_ts_path", model_kind="plain", factory=get_mars_ts_path,
+        default_overrides={"PSHI_SAMPLES": 1},
     ),
     "qnparego_nominal": MethodSpec(
         name="qnparego_nominal", model_kind="plain",
@@ -130,6 +174,81 @@ _REGISTRY: Dict[str, MethodSpec] = {
     "qnehvi_nominal": MethodSpec(
         name="qnehvi_nominal", model_kind="plain",
         factory=baselines.get_qnehvi_nominal,
+        constraint_aware=True,
+    ),
+    # ---- path-wise robust improvement on GP sample paths (v2.4) ----------
+    # Plain surrogate: perturbations are applied inside the acquisition, one
+    # draw per (sample path, design), so the realised front of each sample
+    # is scored exactly as the evaluation target defines it.
+    # ---- PSHI: path-wise scalarised hypervolume improvement (v2.5) -------
+    # Hypervolume scalarisation on GP sample paths; the greedy step of the
+    # path-averaged robust hypervolume as a one-dimensional expected
+    # improvement. Plain surrogate, one perturbation per path and design.
+    "pshi_e": MethodSpec(
+        name="pshi_e", model_kind="plain", factory=get_pshi_e,
+        constraint_aware=True,
+    ),
+    "pshi_cvar": MethodSpec(
+        name="pshi_cvar", model_kind="plain", factory=get_pshi_cvar,
+        constraint_aware=True,
+    ),
+    "pshi_mvar": MethodSpec(
+        name="pshi_mvar", model_kind="plain", factory=get_pshi_mvar,
+        constraint_aware=True,
+    ),
+    "pshi_jcvar": MethodSpec(
+        name="pshi_jcvar", model_kind="plain", factory=get_pshi_jcvar,
+        constraint_aware=True,
+    ),
+    "pshi_jvar": MethodSpec(
+        name="pshi_jvar", model_kind="plain", factory=get_pshi_jvar,
+        constraint_aware=True,
+    ),
+    # v2.9.8: PSHI-J under the shared-factor model (PSHI_FACTOR_SHARE) and the form robust
+    # to the coupling (the smallest relative gain over PSHI_ROBUST_SHARES)
+    "pshi_jcvar_factor": MethodSpec(
+        name="pshi_jcvar_factor", model_kind="plain", factory=get_pshi_jcvar_factor,
+        default_overrides={"PSHI_NOISE_COUPLING": "factor"},
+        constraint_aware=True,
+    ),
+    "pshi_jcvar_robust": MethodSpec(
+        name="pshi_jcvar_robust", model_kind="plain", factory=get_pshi_jcvar_robust,
+        default_overrides={"PSHI_NOISE_COUPLING": "robust"},
+        constraint_aware=True,
+    ),
+    "pshi_union": MethodSpec(
+        name="pshi_union", model_kind="plain", factory=get_pshi_union,
+        constraint_aware=True,
+    ),
+    # PSHI-tau (v2.9.2): the capped expectation E[min(H, tau)] of the realised-
+    # front hypervolume, the form with a greedy guarantee (supplement, S4);
+    # cap from PSHI_CAP_QUANTILE / PSHI_CAP_MULT.
+    "pshi_capped": MethodSpec(
+        name="pshi_capped", model_kind="plain", factory=get_pshi_capped,
+        constraint_aware=True,
+    ),
+    "path_ehvi": MethodSpec(
+        name="path_ehvi", model_kind="plain", factory=get_path_ehvi,
+        constraint_aware=True,
+    ),
+    "path_cvar_hvi": MethodSpec(
+        name="path_cvar_hvi", model_kind="plain", factory=get_path_cvar_hvi,
+        constraint_aware=True,
+    ),
+    "path_ts": MethodSpec(
+        name="path_ts", model_kind="plain", factory=get_path_ts,
+        constraint_aware=True,
+    ),
+    # v2.9.7: the path-wise EHVI under the common shock, the stand-in for the integrated
+    # EHVI of the conditional Pareto front method (Trappler et al., 2025)
+    "path_ehvi_cs": MethodSpec(
+        name="path_ehvi_cs", model_kind="plain", factory=get_path_ehvi,
+        default_overrides={"PATH_NOISE_COUPLING": "common"},
+        constraint_aware=True,
+    ),
+    "path_ehvi_hard": MethodSpec(
+        name="path_ehvi_hard", model_kind="plain", factory=get_path_ehvi,
+        default_overrides={"PATH_ACQ_SMOOTH": False, "PATH_ACQ_LOG": False},
         constraint_aware=True,
     ),
     "expectation_nehvi": MethodSpec(
@@ -166,6 +285,35 @@ _REGISTRY: Dict[str, MethodSpec] = {
     "nsga2": MethodSpec(
         name="nsga2", model_kind="none", ask_tell_factory=make_nsga2,
         supports_batch=False,
+    ),
+    # NSGA-II on the nominal objectives, as in Daulton et al. (2022): the fitness is
+    # the nominal outcome and its hypervolume gain against the archive.
+    "nsga2_nominal": MethodSpec(
+        name="nsga2_nominal", model_kind="none", ask_tell_factory=make_nsga2,
+        supports_batch=False, default_overrides={"ZO_SIGNAL": "nominal"},
+    ),
+    # ---- the RFF family of Daulton et al. (2022), on one sample path (v2.9) ----
+    "nehvi_1path": MethodSpec(
+        name="nehvi_1path", model_kind="plain", factory=get_nehvi_1path,
+        constraint_aware=True, default_overrides={"PSHI_SAMPLES": 1},
+    ),
+    "expectation_nehvi_1path": MethodSpec(
+        name="expectation_nehvi_1path", model_kind="plain", factory=get_expectation_nehvi_1path,
+        constraint_aware=True, default_overrides={"PSHI_SAMPLES": 1},
+    ),
+    "mvar_nehvi_1path": MethodSpec(
+        name="mvar_nehvi_1path", model_kind="plain", factory=get_mvar_nehvi_1path,
+        constraint_aware=True, default_overrides={"PSHI_SAMPLES": 1},
+    ),
+    # v2.9.7: the two single-path forms that draw perturbations, with one fixed set
+    # for every design as in the released code (single_path.py, SINGLE_PATH_DRAWS)
+    "expectation_nehvi_1path_crn": MethodSpec(
+        name="expectation_nehvi_1path_crn", model_kind="plain", factory=get_expectation_nehvi_1path,
+        constraint_aware=True, default_overrides={"PSHI_SAMPLES": 1, "SINGLE_PATH_DRAWS": "crn"},
+    ),
+    "mvar_nehvi_1path_crn": MethodSpec(
+        name="mvar_nehvi_1path_crn", model_kind="plain", factory=get_mvar_nehvi_1path,
+        constraint_aware=True, default_overrides={"PSHI_SAMPLES": 1, "SINGLE_PATH_DRAWS": "crn"},
     ),
 }
 

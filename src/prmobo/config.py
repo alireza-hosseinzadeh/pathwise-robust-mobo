@@ -94,6 +94,30 @@ class Config:
     )
 
     # ------------------------------------------------------------------
+    # Reference point resolution (see prmobo.reference_points).
+    #   "config"    take REFERENCE_POINT (or the problem default) as given
+    #   "auto"      derive it from a deterministic probe of the perturbed
+    #               outcome cloud -- use this when the upstream reference
+    #               point is a placeholder or is unattainable under noise
+    #   "validate"  take the configured value but fail fast if unattainable
+    # Every mode ends with an attainability check: a reference point that no
+    # attainable outcome can dominate makes EHVR identically zero, and that
+    # must never pass silently again.
+    # ------------------------------------------------------------------
+    REFERENCE_POINT_MODE: str = "config"
+    REFERENCE_POINT_CHECK: bool = True
+    REFERENCE_POINT_STRICT: bool = True
+    REF_PROBE_DESIGNS: int = 256
+    REF_PROBE_NOISE: int = 64
+    REF_PROBE_MARGIN: float = 0.10
+    REF_PROBE_SEED: int = 987_654
+    REF_ATTAINABILITY_WARN: float = 0.005
+    # Filled in by build_context; recorded in resolved_config.json so every
+    # reported number can be traced to the reference point behind it.
+    RESOLVED_REFERENCE_POINT: Tuple[float, ...] | None = None
+    RESOLVED_REFERENCE_POINT_SOURCE: str = "unset"
+
+    # ------------------------------------------------------------------
     # Methods to run.  Registered names (see acquisitions.registry):
     #   rep_ehvi, rep_ehvi_fixed, mars, qnehvi_nominal, expectation_nehvi,
     #   random.  Additional names are resolved through METHOD_OVERRIDES.
@@ -166,6 +190,13 @@ class Config:
     FEAS_TAU: float = 0.05
 
     N_W_MODEL: int = 24
+    # v2.9.7. Clamp the perturbed copies of the input-perturbation surrogate to the
+    # unit design box, as the yardstick (ProblemContext.eval_problem_raw) and the
+    # PSHI forms do. False reproduces the campaigns up to v2.9.6, in which the
+    # surrogate of the "perturbed" methods (MARS, the NEHVI risk forms, RMOBO-IU,
+    # ERGO, ...) was queried at unclamped copies x + xi while every realised
+    # outcome was scored at the clamped design. The clamp_* check family sets it.
+    PERTURBATION_CLAMP: bool = False
     GP_FIT_MAXITER: int = 100
     TRAIN_YVAR_FLOOR: float = 1e-7
     GP_JITTER: float = 1e-6
@@ -179,6 +210,175 @@ class Config:
     OPT_RAW_SAMPLES: int = 128
     OPT_MAXITER: int = 80
     OPT_BATCH_LIMIT: int = 5
+    # Candidates scored per forward pass while optimize_acqf generates its
+    # initial conditions. BoTorch reads options["init_batch_limit"] and
+    # falls back to options["batch_limit"], so the two limits are already
+    # tied; this knob only exists to decouple them. 0 means "same as
+    # OPT_BATCH_LIMIT". Raising it trades memory for speed during the warm
+    # start; lowering it below OPT_BATCH_LIMIT does nothing useful.
+    OPT_INIT_BATCH_LIMIT: int = 0
+    # BoTorch's sample_around_best: seed part of the warm start near the
+    # incumbent designs. Standard for improvement-type acquisitions with
+    # rugged landscapes; off by default so existing runs are unchanged.
+    OPT_SAMPLE_AROUND_BEST: bool = False
+    # ------------------------------------------------------------------
+    # Path-wise robust improvement on GP sample paths (acquisitions/path_ehvi)
+    #   PATH_ACQ_SAMPLES  joint (sample path, perturbation) draws per
+    #                     acquisition; CVaR at alpha = 0.9 uses the worst
+    #                     10%, so keep S >= 100 for the cvar variant
+    #   PATH_ACQ_SMOOTH   softplus-smoothed improvement (qLogNEHVI-style)
+    #   PATH_ACQ_TAU      smoothing temperature as a fraction of the realised
+    #                     outcome range per objective
+    #   PATH_ACQ_LOG      optimise log(mean improvement) (mean variant only)
+    # ------------------------------------------------------------------
+    # Survival-contour level used INSIDE the representative acquisitions
+    # (rep_ehvi, dir_rep_ei). None = the evaluation level ALPHA. Lower values
+    # make the acquisition's representatives less pessimistic, an exploration
+    # knob; the evaluation target is unaffected.
+    ACQ_ALPHA: float | None = None
+    PATH_ACQ_SAMPLES: int = 128
+    # v2.9.7. PATH_NOISE_COUPLING: independent | common for path_ehvi and
+    # path_cvar_hvi (common: one draw per sample path shared by every design and
+    # the candidate; method path_ehvi_cs). PATH_CALLABLE_DRAWS: shared |
+    # independent, the independent form's draws under a heteroscedastic law for
+    # path_ehvi and the PSHI forms: "shared" (the campaigns up to v2.9.6) applies
+    # one base draw per sample path to every design, scaled by the design, while
+    # the independent yardstick draws per design; "independent" matches it.
+    PATH_NOISE_COUPLING: str = "independent"
+    PATH_CALLABLE_DRAWS: str = "shared"
+    # v2.9.7. SINGLE_PATH_DRAWS: position | crn, the perturbations of the
+    # single-path family (single_path.py) under an additive law. "position" (the
+    # campaigns up to v2.9.6) gives each design its own subset of the rows of one
+    # draw of n_w * n rows, so a candidate's value depends on its position in the batch
+    # of candidates the optimizer scores, and the raw-sample screening and the
+    # restarts compare candidates under different draws; "crn" uses one fixed set
+    # of n_w perturbations for every design, the evaluated ones and the candidate,
+    # as the input-perturbation set of the released code does (common random
+    # numbers). Methods expectation_nehvi_1path_crn and mvar_nehvi_1path_crn.
+    SINGLE_PATH_DRAWS: str = "position"
+    # PSHI (acquisitions/pshi): posterior sample paths and hypervolume-
+    # scalarisation directions per iteration. Unbiased for any L; S drives
+    # the epistemic Monte Carlo error (the pilot found S=256 > S=64).
+    PSHI_SAMPLES: int = 256
+    PSHI_DIRECTIONS: int = 64
+    # Ablation switches for PSHI (defaults are the method of the paper):
+    #   PSHI_DIRECTION_LAW: sphere | sphere_sobol | simplex_sobol | simplex_stick | dirichlet
+    #   PSHI_SCALARIZATION: hypervolume | chebyshev  (degree M with the identity, or degree 1)
+    #   PSHI_NOISE_COUPLING: independent | common | factor | robust
+    #                        one draw per design; one shared draw per scenario (the
+    #                        common-shock model); the shared-factor model (v2.9.8:
+    #                        xi_i = sqrt(share) eta + sqrt(1 - share) eps_i, eta shared
+    #                        by every design of a scenario, eps_i its own, share =
+    #                        PSHI_FACTOR_SHARE; 0 and 1 are the two forms above); or
+    #                        the robust form, the smallest relative gain over the
+    #                        shares PSHI_ROBUST_SHARES (acquisitions/pshi.py)
+    PSHI_DIRECTION_LAW: str = "sphere"
+    PSHI_SCALARIZATION: str = "hypervolume"
+    PSHI_NOISE_COUPLING: str = "independent"
+    # The shared-factor model (v2.9.8). The share is the fraction of the perturbation
+    # variance that every design of a scenario has in common; the marginal law of each
+    # design is unchanged for the zero-mean Gaussian laws of the suite (the uniform law
+    # of DiscBrake is not supported). The robust form takes the minimum over the shares
+    # of the gain relative to the incumbent's value under that share.
+    PSHI_FACTOR_SHARE: float = 0.5
+    PSHI_ROBUST_SHARES: tuple = (0.0, 0.5, 1.0)
+    # PSHI-tau (method pshi_capped, v2.9.2): the cap is PSHI_CAP_MULT times the
+    # lower PSHI_CAP_QUANTILE-quantile of the incumbent's per-build realised-
+    # front hypervolumes; None means the quantile is the level ALPHA.
+    PSHI_CAP_QUANTILE: float | None = None
+    PSHI_CAP_MULT: float = 1.0
+    # v2.11.0, ablation: scalarise (y - r) / s instead of y - r, with s_m the largest
+    # value above the reference point of objective m among the incumbent's sampled
+    # outcomes, fixed within an iteration. Every PSHI target is equivariant under this
+    # rescaling (the direction average and the risk functionals scale by prod_m s_m),
+    # so the method is the same and only the Monte Carlo error of the L-direction
+    # average changes; on objectives of very different ranges the raw average is
+    # dominated by rare directions. False, the default, is the method of the paper.
+    PSHI_NORMALIZE: bool = False
+    # Multi-weight MARS (acquisitions/mars_multi): weights per iteration; cost ~L x MARS.
+    MARS_MULTI_WEIGHTS: int = 4
+    # ERGO-II re-implementation (v2.9.5): the approximation level of qNEHVI's box
+    # decomposition when the 2M mean-variance objectives exceed four (M = 3, 4: six
+    # and eight outcomes); 0 is exact. Not used at M = 2.
+    ERGO2_EHVI_ALPHA: float = 1e-3
+    # v2.10.0, many objectives: the approximation level of the box decomposition of
+    # every other qNEHVI form (qnehvi_nominal, expectation_nehvi, worstcase_nehvi,
+    # ivar_nehvi, mvar_nehvi, rmobo_iu, rmobo_iu_al, ergo2_mv and its scalar and tail
+    # forms). None, the default, passes nothing, so BoTorch's own default applies
+    # (alpha = 0, the exact decomposition), as in every campaign up to v2.9.8.
+    # "botorch" takes BoTorch's get_default_partitioning_alpha(M): 0 up to four
+    # objectives (the same thing), 1e-3 at five and 1e-2 from six on. A number is
+    # used as it is. ERGO-II keeps ERGO2_EHVI_ALPHA.
+    NEHVI_PARTITION_ALPHA: float | str | None = None
+    # sParEGO re-implementation: perturbed copies per observed design for the robust scalar.
+    SPAREGO_NEIGHBOURS: int = 64
+    # sParEGO with its own scalarisation (sparego_norm, v2.9.7): objectives normalised by
+    # the estimated ideal and nadir, weighted Tchebycheff from the ideal with weights
+    # proportional to 1 / (d + SPAREGO_WEIGHT_EPS) for direction vectors d of a simplex
+    # lattice of SPAREGO_DIRECTIONS points, traversed in shuffled order (Duro et al., 2019,
+    # Eqs. 5-8; ten directions in their experiments).
+    SPAREGO_DIRECTIONS: int = 10
+    SPAREGO_WEIGHT_EPS: float = 1e-6
+    # Variance-penalised scalarisation (mv_parego): mean - MV_KAPPA * std per objective.
+    MV_KAPPA: float = 1.0
+    # Bounding-box method (bbox_inatsu): reference candidates and credible level of the boxes.
+    BBOX_CANDIDATES: int = 256
+    BBOX_CREDIBLE: float = 0.1
+    # Bounding-box method with the published selection rule (bbox_inatsu_mm, v2.9.7):
+    # half-width of the credible band, beta^{1/2} (3 in Inatsu et al.'s experiments).
+    BBOX_BETA_SQRT: float = 3.0
+    # RMOBO-IU with the published active-learning step (rmobo_iu_al, v2.9.7): the step
+    # runs only when the proposed design lies within RMOBO_EPS of an evaluated design or
+    # of the boundary (in normalised coordinates), and searches the box of half-width
+    # given by the 97.5% quantile of each noise coordinate around it.
+    RMOBO_EPS: float = 0.01
+    # The quantile that sets the half-width (their 97.5%) and the number of Sobol points
+    # scored in the box by the active-learning criterion (their Eq. 14).
+    RMOBO_DELTA_QUANTILE: float = 0.975
+    RMOBO_AL_POINTS: int = 512
+    # Selection signal of the derivative-free references (cma_es, diff_evolution, nsga2):
+    #   "smc"      the survival-contour measure of the earlier work (default before v2.7)
+    #   "pathwise" the gain in the realised-front measure from exact outcomes, ZO_RISK in
+    #              {mean, cvar}, ZO_EVAL_DRAWS realisations per design (oracle access)
+    #   "nominal"  the nominal outcome and its hypervolume gain (no noise model), as in
+    #              the NSGA-II comparator of Daulton et al. (2022)
+    ZO_SIGNAL: str = "pathwise"
+    ZO_RISK: str = "cvar"
+    ZO_EVAL_DRAWS: int = 128
+    # Evaluation also scores every collection under the common-shock model
+    # (columns *_common) so the two noise models can be compared on one run.
+    EVAL_REALIZED_COMMON: bool = True
+    # v2.9.8: and under the shared-factor model at this share (columns *_factor;
+    # None skips it). Share 0 is the independent yardstick and share 1 the common
+    # shock, draw for draw (benchmark/evaluation.py).
+    EVAL_FACTOR_SHARE: float | None = None
+    # directions for the joint-MVaR hypervolume in the evaluation
+    EVAL_MVAR_DIRECTIONS: int = 256
+    # v2.11.0: compute the two radial yardsticks (joint-MVaR and union-MVaR
+    # hypervolumes) on (y - r) / s, s_m the largest realised value above the
+    # reference point of objective m in the evaluated collection, and multiply by
+    # prod_m s_m. The estimand is unchanged and the Monte Carlo error is much smaller
+    # when the objectives have very different ranges. False, the default, is the
+    # evaluation of the paper (raw outcomes).
+    EVAL_MVAR_NORMALIZE: bool = False
+    PATH_ACQ_SMOOTH: bool = True
+    PATH_ACQ_TAU: float = 1e-3
+    PATH_ACQ_LOG: bool = True
+    # ------------------------------------------------------------------
+    # Realised-front risk measures of the evaluated collection, computed
+    # from exact perturbed outcomes alongside the representative EHVR:
+    # the direct form E[HV(realised front)] and CVaR_alpha of the same
+    # scalar (lower tail). These are the metrics the path acquisitions
+    # target exactly; they are recorded as extra trajectory columns.
+    # ------------------------------------------------------------------
+    EVAL_REALIZED_RISK: bool = True
+    EVAL_REALIZED_DRAWS: int = 256
+    # Upper bound on the elements materialised by one hypervolume-improvement
+    # broadcast (R x L x C x M per posterior sample). Above it the kernel
+    # chunks over cells; results are identical, peak memory is not. At the
+    # sizes this benchmark reaches the broadcast is well under the bound;
+    # the cap is a safety net for larger fronts, not the memory fix.
+    HVI_MAX_ELEMENTS: int = 8_000_000
     GRID_N: int = 41
     # Acquisition-optimizer strategy. "auto" uses an exhaustive grid
     # on problems with dim <= ACQ_GRID_MAX_DIM (linspace for d=1,
@@ -384,6 +584,9 @@ class Config:
     # interrupted run resumes from the last completed iteration.
     ITER_CHECKPOINT: bool = True
     OUTPUT_DIR: str = "output"
+    # Report peak resident set size after each method so that a job that is
+    # killed by the scheduler leaves a usable record of what it was using.
+    LOG_PEAK_MEMORY: bool = True
 
     # ------------------------------------------------------------------
     # Statistical analysis
@@ -422,6 +625,16 @@ class Config:
 
     def validate(self) -> None:
         """Cheap cross-field checks run once at load time."""
+        mode = str(self.REFERENCE_POINT_MODE).lower()
+        if mode not in ("config", "auto", "validate"):
+            raise ValueError(
+                "REFERENCE_POINT_MODE must be 'config', 'auto' or "
+                f"'validate', got {self.REFERENCE_POINT_MODE!r}.")
+        self.REFERENCE_POINT_MODE = mode
+        if mode == "auto" and self.REFERENCE_POINT is not None:
+            print("[config] REFERENCE_POINT_MODE='auto': the configured "
+                  f"REFERENCE_POINT {list(self.REFERENCE_POINT)} is ignored "
+                  "and a derived value is used instead.")
         if int(self.BATCH_SIZE) < 1:
             raise ValueError(
                 f"BATCH_SIZE must be >= 1, got {self.BATCH_SIZE}.")
@@ -438,6 +651,32 @@ class Config:
             raise ValueError(
                 "SURROGATE_TYPE must be 'independent', 'icm' or 'pca_lmc', "
                 f"got {self.SURROGATE_TYPE!r}.")
+        # v2.9.7: a misspelt coupling would otherwise run the default silently.
+        for key, allowed in (("PSHI_NOISE_COUPLING", ("independent", "common", "factor", "robust")),
+                             ("PATH_NOISE_COUPLING", ("independent", "common")),
+                             ("PATH_CALLABLE_DRAWS", ("shared", "independent")),
+                             ("SINGLE_PATH_DRAWS", ("position", "crn"))):
+            if str(getattr(self, key)) not in allowed:
+                raise ValueError(f"{key} must be one of {allowed}, got {getattr(self, key)!r}.")
+        # v2.9.8: the shares of the shared-factor model are variance fractions.
+        shares = [float(self.PSHI_FACTOR_SHARE), *map(float, self.PSHI_ROBUST_SHARES)]
+        if self.EVAL_FACTOR_SHARE is not None:
+            shares.append(float(self.EVAL_FACTOR_SHARE))
+        if any(not 0.0 <= s <= 1.0 for s in shares):
+            raise ValueError("PSHI_FACTOR_SHARE, PSHI_ROBUST_SHARES and EVAL_FACTOR_SHARE must lie in [0, 1]; "
+                             f"got {self.PSHI_FACTOR_SHARE}, {self.PSHI_ROBUST_SHARES}, {self.EVAL_FACTOR_SHARE}.")
+        if len(self.PSHI_ROBUST_SHARES) == 0:
+            raise ValueError("PSHI_ROBUST_SHARES must name at least one share.")
+        # v2.10.0: the qNEHVI partitioning level ("botorch", a number in [0, 1), or None).
+        a = self.NEHVI_PARTITION_ALPHA
+        if a is not None and not (isinstance(a, str) and a.lower() == "botorch"):
+            try:
+                ok = 0.0 <= float(a) < 1.0
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise ValueError("NEHVI_PARTITION_ALPHA must be None, 'botorch' or a number in [0, 1); "
+                                 f"got {a!r}.")
 
     def with_overrides(self, overrides: Dict[str, Any]) -> "Config":
         """Return a copy of this config with method-specific overrides applied."""
@@ -465,6 +704,8 @@ def _coerce_value(key: str, value: Any) -> Any:
     if key in {"METHODS"} and isinstance(value, (list, tuple)):
         return tuple(str(v) for v in value)
     if key == "REFERENCE_POINT" and value is not None:
+        return tuple(float(v) for v in value)
+    if key == "PSHI_ROBUST_SHARES" and isinstance(value, (list, tuple)):
         return tuple(float(v) for v in value)
     return value
 

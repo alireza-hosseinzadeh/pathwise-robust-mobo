@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import glob
 import pickle
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from prmobo.config import parse_args_and_load_config  # noqa: E402
+from prmobo.config import load_config  # noqa: E402
 from prmobo.benchmark.loop import (  # noqa: E402
     output_dir,
     save_results_checkpoint,
@@ -50,34 +51,61 @@ def load_results(pkl: Path):
         return []
 
 
+def seed_dirs(stem: str):
+    """Per-seed output directories belonging to ``stem`` -- and only ``stem``.
+
+    The obvious glob ``output/<stem>_s*`` is wrong: the shell pattern
+    ``canonical_bc_s*`` also matches ``canonical_bc_soft_s3``, because "soft"
+    starts with an "s".  In v2.2.1 that pulled runs from seven ``*_soft``
+    configurations into the archives of their unconstrained namesakes -- 354
+    rows of a different problem, a different method list and a different
+    constraint protocol, silently averaged into the wrong aggregate.  The
+    suffix after ``_s`` must be digits and nothing else.
+    """
+    pattern = re.compile(rf"^{re.escape(stem)}_s\d+$")
+    root = ROOT / "output"
+    if not root.is_dir():
+        return []
+    return sorted((p for p in root.iterdir()
+                   if p.is_dir() and pattern.match(p.name)),
+                  key=lambda p: (len(p.name), p.name))
+
+
 def merge_one(stem: str) -> None:
     cfg_path = ROOT / "configs" / f"{stem}.json"
     if not cfg_path.exists():
         raise SystemExit(f"config not found: {cfg_path}")
-    sys.argv = ["merge_seeds", str(cfg_path)]
-    cfg = parse_args_and_load_config()
+    cfg = load_config(cfg_path)
 
     out = ROOT / "output" / stem
     sources = []
     if (out / "results_checkpoint.pkl").exists():
         sources.append(out / "results_checkpoint.pkl")
-    sources += sorted(
-        Path(p) / "results_checkpoint.pkl"
-        for p in glob.glob(str(ROOT / "output" / f"{stem}_s*"))
-        if (Path(p) / "results_checkpoint.pkl").exists()
-    )
+    sources += [d / "results_checkpoint.pkl" for d in seed_dirs(stem)
+                if (d / "results_checkpoint.pkl").exists()]
     if not sources:
         print(f"[{stem}] no checkpoints found -- nothing to merge")
         return
 
-    merged, seen = [], set()
+    allowed = set(cfg.METHODS or [])
+    merged, seen, foreign = [], set(), {}
     for src in sources:
         for r in load_results(src):
+            method = str(r["method"])
+            if allowed and method not in allowed:
+                # Left over from a v2.2.1 archive built with the buggy glob.
+                foreign[method] = foreign.get(method, 0) + 1
+                continue
             key = (int(r.get("init_seed", r.get("seed", 0))),
-                   int(r.get("run_seed", 0)), str(r["method"]))
+                   int(r.get("run_seed", 0)), method)
             if key not in seen:
                 seen.add(key)
                 merged.append(r)
+    if foreign:
+        detail = ", ".join(f"{m} x{n}" for m, n in sorted(foreign.items()))
+        print(f"[{stem}] dropped {sum(foreign.values())} rows for methods not "
+              f"in this config ({detail}); these came from a neighbouring "
+              "configuration via the v2.2.1 seed-directory glob.")
 
     inits = sorted({k[0] for k in seen})
     methods = sorted({k[2] for k in seen})
@@ -91,8 +119,8 @@ def merge_one(stem: str) -> None:
                      out / "results_checkpoint.pkl.bak")
     save_results_checkpoint(merged, cfg)
     if not (out / "resolved_config.json").exists():
-        for p in glob.glob(str(ROOT / "output" / f"{stem}_s*")):
-            rc = Path(p) / "resolved_config.json"
+        for d in seed_dirs(stem):
+            rc = d / "resolved_config.json"
             if rc.exists():
                 shutil.copy2(rc, out / "resolved_config.json")
                 break
@@ -122,6 +150,11 @@ def main() -> None:
     if "--all" in sys.argv[1:]:
         stems = sorted(
             Path(p).stem for p in glob.glob(str(ROOT / "configs" / "canonical_*.json"))
+            + glob.glob(str(ROOT / "configs" / "pilot_*.json"))
+        + glob.glob(str(ROOT / "configs" / "abl_toy_*.json"))
+        + glob.glob(str(ROOT / "configs" / "abl_gmm2_noise4x_*.json"))
+        + glob.glob(str(ROOT / "configs" / "abl_opt_*.json"))
+        + glob.glob(str(ROOT / "configs" / "pshi_*.json"))
         )
     elif args:
         stems = [args[0].removeprefix("configs/").removesuffix(".json")]

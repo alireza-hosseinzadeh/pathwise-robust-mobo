@@ -1,6 +1,6 @@
-"""Plotting utilities for final robust-design reports."""
-
 from __future__ import annotations
+
+"""Plotting utilities for final robust-design reports."""
 
 from pathlib import Path
 

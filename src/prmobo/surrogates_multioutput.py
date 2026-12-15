@@ -134,7 +134,7 @@ def make_fixed_noise(train_y: Tensor, jitter: float = 1e-7) -> Tensor:
     return torch.full_like(train_y, float(jitter)) * std.pow(2)
 
 
-def _make_input_transform(perturbation_set: Optional[Any]) -> Optional[Any]:
+def _make_input_transform(perturbation_set: Optional[Any], bounds: Optional[Tensor] = None) -> Optional[Any]:
     if perturbation_set is None or InputPerturbation is None:
         return None
     if callable(perturbation_set):
@@ -142,7 +142,17 @@ def _make_input_transform(perturbation_set: Optional[Any]) -> Optional[Any]:
         # Callable heteroscedastic perturbations are handled manually by ICM and
         # left untransformed for independent/PCA latent GPs.
         return None
-    return InputPerturbation(perturbation_set=perturbation_set)
+    # v2.9.7: ``bounds`` (the unit box) clamps the perturbed copies when
+    # config.PERTURBATION_CLAMP is set.
+    return InputPerturbation(perturbation_set=perturbation_set, bounds=bounds)
+
+
+def _clamp_bounds(config: Optional[Any], train_x: Tensor) -> Optional[Tensor]:
+    """The unit design box when the config asks for clamped perturbations, else None."""
+    if not bool(getattr(config, "PERTURBATION_CLAMP", False)):
+        return None
+    d = int(train_x.shape[-1])
+    return torch.stack([torch.zeros(d), torch.ones(d)]).to(train_x)
 
 
 def _append_task_feature(train_x: Tensor, train_y: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
@@ -270,11 +280,13 @@ class _TransformedPosterior:
 class ICMModelListAdapter(Model):
     """Adapter exposing MultiTaskGP as a ModelListGP-like multi-output model."""
 
-    def __init__(self, multitask_model: Any, num_outputs: int, perturbation_set: Optional[Any] = None):
+    def __init__(self, multitask_model: Any, num_outputs: int, perturbation_set: Optional[Any] = None,
+                 clamp: bool = False):
         super().__init__()
         self.model = multitask_model
         self._num_outputs = int(num_outputs)
         self.perturbation_set = perturbation_set
+        self.clamp = bool(clamp)   # v2.9.7: PERTURBATION_CLAMP
         self.likelihood = getattr(multitask_model, "likelihood", None)
         self.surrogate_type = "icm"
 
@@ -284,6 +296,8 @@ class ICMModelListAdapter(Model):
 
     def _augment_prediction_X(self, X: Tensor) -> Tuple[Tensor, int]:
         Xp = apply_perturbation_set_to_X(X, self.perturbation_set)
+        if self.clamp and self.perturbation_set is not None:
+            Xp = Xp.clamp(0.0, 1.0)
         n_eval = int(Xp.shape[-2])
         d = int(Xp.shape[-1])
         m = self._num_outputs
@@ -404,7 +418,7 @@ def build_independent_model(train_x: Tensor, train_y: Tensor, config: Optional[A
     """Original independent SingleTaskGP-per-output construction."""
     jitter = float(cfg_get(config, "MULTIOUTPUT_JITTER", DEFAULT_SURROGATE_CONFIG["MULTIOUTPUT_JITTER"]))
     train_yvar = make_fixed_noise(train_y, jitter=jitter)
-    input_transform = _make_input_transform(perturbation_set)
+    input_transform = _make_input_transform(perturbation_set, _clamp_bounds(config, train_x))
     models = []
     for i in range(train_y.shape[-1]):
         kwargs: Dict[str, Any] = {
@@ -449,7 +463,8 @@ def build_icm_model(train_x: Tensor, train_y: Tensor, config: Optional[Any] = No
     train_yvar = make_fixed_noise(train_y, jitter=jitter).reshape(-1, 1)
     task_feature = train_x.shape[-1]
     mtgp = _construct_multitask_gp(aug_x, aug_y, train_yvar, task_feature=task_feature)
-    adapter = ICMModelListAdapter(multitask_model=mtgp, num_outputs=train_y.shape[-1], perturbation_set=perturbation_set)
+    adapter = ICMModelListAdapter(multitask_model=mtgp, num_outputs=train_y.shape[-1], perturbation_set=perturbation_set,
+                                  clamp=_clamp_bounds(config, train_x) is not None)
     mll = ExactMarginalLogLikelihood(mtgp.likelihood, mtgp)
     return mll, adapter
 
@@ -480,7 +495,7 @@ def build_pca_lmc_model(train_x: Tensor, train_y: Tensor, config: Optional[Any] 
     jitter = float(cfg_get(config, "MULTIOUTPUT_JITTER", DEFAULT_SURROGATE_CONFIG["MULTIOUTPUT_JITTER"]))
     scores, components, y_mean, y_scale = _pca_decomposition(train_y, rank=rank, standardize=standardize)
     score_yvar = make_fixed_noise(scores, jitter=jitter)
-    input_transform = _make_input_transform(perturbation_set)
+    input_transform = _make_input_transform(perturbation_set, _clamp_bounds(config, train_x))
     latent_models = []
     for k in range(rank):
         kwargs: Dict[str, Any] = {

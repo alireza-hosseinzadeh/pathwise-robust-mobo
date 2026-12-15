@@ -335,9 +335,14 @@ def write_trajectory_csv(results: Sequence[Dict[str, object]],
             "method", "seed", "iteration", "ehvr", "ehvr_mode",
             "union_hv_gap", "contour_violation", "active_representatives",
             "algorithm_time", "evaluation_time",
+            "ehvr_realized_mean", "ehvr_realized_cvar", "peak_rss_gb",
         ])
+        nan = float("nan")
         for r in results:
             traj = r["ehvr_trajectory"]
+            rmean = r.get("ehvr_realized_mean_trajectory") or []
+            rcvar = r.get("ehvr_realized_cvar_trajectory") or []
+            rss = r.get("peak_rss_trajectory") or []
             for it, ehvr in enumerate(traj):
                 algo_t = (r["algorithm_time_trajectory"][it - 1]
                           if it > 0 else float("nan"))
@@ -350,6 +355,9 @@ def write_trajectory_csv(results: Sequence[Dict[str, object]],
                     r["contour_violation_trajectory"][it],
                     r["active_representatives_trajectory"][it],
                     algo_t, eval_t,
+                    rmean[it] if it < len(rmean) else nan,
+                    rcvar[it] if it < len(rcvar) else nan,
+                    rss[it] if it < len(rss) else nan,
                 ])
 
 
@@ -362,14 +370,34 @@ def write_final_summary_csv(results: Sequence[Dict[str, object]],
             "method", "seed", "initial_ehvr", "final_ehvr", "ehvr_gain",
             "auc", "final_union_hv_gap", "total_algorithm_time",
             "total_evaluation_time", "wallclock_total_method_time",
+            "final_ehvr_realized_mean", "final_ehvr_realized_cvar",
+            "auc_realized_mean", "auc_realized_cvar",
+            "final_ehvr_realized_var", "final_ehvr_joint_mvar_hv",
+            "final_ehvr_union_mvar_hv",
+            "final_ehvr_realized_mean_common", "final_ehvr_realized_cvar_common",
+            "final_ehvr_realized_mean_factor", "final_ehvr_realized_cvar_factor",
         ])
+        nan = float("nan")
         for r in results:
+            rmean = r.get("ehvr_realized_mean_trajectory") or []
+            rcvar = r.get("ehvr_realized_cvar_trajectory") or []
             writer.writerow([
                 r["method"], r["seed"], r["initial_ehvr"], r["final_ehvr"],
                 r["ehvr_gain"], trapezoidal_auc(r["ehvr_trajectory"]),
                 r.get("final_union_hv_gap", float("nan")),
                 r["total_algorithm_time"], r["total_evaluation_time"],
                 r["wallclock_total_method_time"],
+                r.get("final_ehvr_realized_mean", nan),
+                r.get("final_ehvr_realized_cvar", nan),
+                trapezoidal_auc(rmean) if rmean else nan,
+                trapezoidal_auc(rcvar) if rcvar else nan,
+                r.get("final_ehvr_realized_var", nan),
+                r.get("final_ehvr_joint_mvar_hv", nan),
+                r.get("final_ehvr_union_mvar_hv", nan),
+                r.get("final_ehvr_realized_mean_common", nan),
+                r.get("final_ehvr_realized_cvar_common", nan),
+                r.get("final_ehvr_realized_mean_factor", nan),
+                r.get("final_ehvr_realized_cvar_factor", nan),
             ])
 
 

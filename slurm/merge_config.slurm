@@ -23,19 +23,10 @@ module load apps/binapps/anaconda3/2023.09 || {
     module avail anaconda 2>&1 | head -10
     exit 3
 }
-ENV_NAME="${PRMOBO_ENV:-prmobo}"
-if ! source activate "${ENV_NAME}" 2>/dev/null; then
-    echo "ERROR: conda env '${ENV_NAME}' not found. Existing envs:"
-    conda env list 2>/dev/null || true
-    echo "Fix (either):"
-    echo "  bash scripts/bootstrap_env.sh              # creates env 'prmobo'"
-    echo "  bash scripts/bootstrap_env.sh myenv           # installs into an existing env,"
-    echo "  export PRMOBO_ENV=myenv                       #   then submit with this set"
-    exit 3
-fi
-if ! python -c "import prmobo" 2>/dev/null; then
-    echo "ERROR: env '${ENV_NAME}' is active but the prmobo package is not installed in it."
-    echo "  Run: bash scripts/bootstrap_env.sh ${ENV_NAME}"
+source slurm/python_env.sh
+# the package of this folder (src/, which the scripts put first on the path) must import
+if ! python -c "import sys; sys.path.insert(0, 'src'); import prmobo" 2>/dev/null; then
+    echo "ERROR: the prmobo package of this folder (src/) does not import with $(command -v python)."
     exit 3
 fi
 export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 PYTHONUNBUFFERED=1

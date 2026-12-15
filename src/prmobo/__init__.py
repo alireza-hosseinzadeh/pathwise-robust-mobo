@@ -1,8 +1,7 @@
 """prmobo: path-wise robust multi-objective Bayesian optimization.
 
-Reference implementation for the paper "Path-wise Robust Multi-Objective
-Bayesian Optimization under Input Noise: Survival-Contour Representatives and
-Path-Averaged Hypervolume".
+Reference implementation for the paper "Probabilistic Robust Multi-Objective
+Bayesian Optimization via Path-wise Risk Measures of the Realized Front".
 
 The benchmark harness requires torch / botorch / gpytorch.  The
 :mod:`prmobo.theory` subpackage (submodular lower bound + validation
@@ -11,7 +10,7 @@ torch is absent; in that case the torch-backed top-level symbols are simply
 unavailable.
 """
 
-__version__ = "2.2.1"
+__version__ = "2.11.2"
 
 try:  # torch-backed core (benchmark harness)
     from .config import Config, load_config, parse_args_and_load_config  # noqa: F401

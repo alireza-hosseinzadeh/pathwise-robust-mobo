@@ -34,7 +34,6 @@ from typing import Dict, List
 import torch
 
 from botorch.acquisition.acquisition import AcquisitionFunction
-from botorch.sampling.normal import SobolQMCNormalSampler
 
 from ..config import Config
 from ..contours.representatives import build_representative_measure
@@ -44,6 +43,7 @@ from ..utils.sampling import (
     sample_path_indices,
     sobol_dirichlet_stick_breaking,
 )
+from ..utils.samplers import make_normal_sampler
 
 
 def chebyshev_scalarization(points: torch.Tensor, directions: torch.Tensor,
@@ -88,6 +88,12 @@ def build_cached_path_points(
     return {"points": points, "path_weights": pw}
 
 
+
+def _acq_alpha(ctx, cfg) -> float:
+    """Contour level for the acquisition: ACQ_ALPHA if set, else ctx.alpha."""
+    value = getattr(cfg, "ACQ_ALPHA", None)
+    return float(ctx.alpha if value is None else value)
+
 class DirectionalRepEI(AcquisitionFunction):
     """Path-averaged, direction-averaged robust improvement (q = 1)."""
 
@@ -117,8 +123,9 @@ class DirectionalRepEI(AcquisitionFunction):
         self.out_dim = model_output_dim(ctx, cfg)
         self._soften = make_soft_masker(ctx, cfg)
 
-        self.candidate_sampler = SobolQMCNormalSampler(
-            sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]), seed=seed
+        self.candidate_sampler = make_normal_sampler(
+            sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]), seed=seed,
+            label="dir_rep_ei/candidate",
         )
 
         self._instance_cache = None
@@ -129,9 +136,9 @@ class DirectionalRepEI(AcquisitionFunction):
     @torch.no_grad()
     def _build_instance_cache(self) -> None:
         cfg = self.cfg
-        sampler = SobolQMCNormalSampler(
+        sampler = make_normal_sampler(
             sample_shape=torch.Size([cfg.MC_SAMPLES_ACQ]),
-            seed=self.seed + 101,
+            seed=self.seed + 101, label="dir_rep_ei/baseline",
         )
         posterior = self.model.posterior(self.X_baseline)
         samples = sampler(posterior)
@@ -140,7 +147,7 @@ class DirectionalRepEI(AcquisitionFunction):
             self.out_dim,
         ))
         rep_info = self.measure_builder(
-            Y=clouds, cfg=cfg, alpha=self.ctx.alpha, differentiable=False,
+            Y=clouds, cfg=cfg, alpha=_acq_alpha(self.ctx, cfg), differentiable=False,
             directions=self.directions,
         )
         reps, weights = rep_info["reps"], rep_info["weights"]
@@ -218,7 +225,7 @@ class DirectionalRepEI(AcquisitionFunction):
             flat = self._soften(samples.reshape(
                 cfg.MC_SAMPLES_ACQ, b, cfg.N_W_MODEL, self.out_dim))
             rep_info = self.measure_builder(
-                Y=flat, cfg=cfg, alpha=self.ctx.alpha, differentiable=True,
+                Y=flat, cfg=cfg, alpha=_acq_alpha(self.ctx, cfg), differentiable=True,
                 directions=None if self.directions is None
                 else self.directions.to(flat),
             )
@@ -254,7 +261,7 @@ class DirectionalRepEI(AcquisitionFunction):
         flat = self._soften(samples.reshape(
             cfg.MC_SAMPLES_ACQ, b, n_total, cfg.N_W_MODEL, self.out_dim))
         rep_info = self.measure_builder(
-            Y=flat, cfg=cfg, alpha=self.ctx.alpha, differentiable=True,
+            Y=flat, cfg=cfg, alpha=_acq_alpha(self.ctx, cfg), differentiable=True,
             directions=None if self.directions is None
             else self.directions.to(flat),
         )

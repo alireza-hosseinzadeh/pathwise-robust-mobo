@@ -47,19 +47,14 @@ module load apps/binapps/anaconda3/2023.09 || {
     module avail anaconda 2>&1 | head -10
     exit 3
 }
-ENV_NAME="${PRMOBO_ENV:-prmobo}"
-if ! source activate "${ENV_NAME}" 2>/dev/null; then
-    echo "ERROR: conda env '${ENV_NAME}' not found. Existing envs:"
-    conda env list 2>/dev/null || true
-    echo "Fix: bash scripts/bootstrap_env.sh   (or export PRMOBO_ENV=<env>)"
-    exit 3
-fi
+PRMOBO_NEEDS="numpy scipy"          # the numpy backend needs no torch
+source slurm/python_env.sh
 # numpy backend needs only numpy/scipy/matplotlib; prmobo backend needs the
 # full torch install checked by bootstrap_env.sh.
 if [[ "${BACKEND}" == "prmobo" ]]; then
-    python -c "import prmobo, torch" 2>/dev/null || {
-        echo "ERROR: backend=prmobo requires the full env (torch+prmobo)."
-        echo "  Run: bash scripts/bootstrap_env.sh ${ENV_NAME}"
+    python -c "import sys; sys.path.insert(0, 'src'); import prmobo, torch" 2>/dev/null || {
+        echo "ERROR: backend=prmobo needs torch and the prmobo package of this folder (src/)."
+        echo "  See README_MANY.md, 'The Python the jobs use'."
         exit 3
     }
     [[ -n "${CONFIG}" && -f "${CONFIG}" ]] || {
